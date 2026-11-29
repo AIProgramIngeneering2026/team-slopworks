@@ -38,6 +38,29 @@ dotnet build
 dotnet test
 ```
 
+## Запуск сервиса
+
+```bash
+dotnet run --project src/TeamSlopworks.Api
+```
+
+Приложение применяет миграции SQLite при старте и фоновым воркером обрабатывает
+задания, созданные через `POST /jobs`. Воркер можно отключить настройкой
+`Worker__Enabled=false` (например, в тестах, которые проверяют состояние `created`).
+
+## Настройки
+
+Настройки задаются в `appsettings.json` или переменными окружения с двойным
+подчёркиванием вместо `:`.
+
+| Переменная | Назначение | Значение по умолчанию |
+| --- | --- | --- |
+| `Storage__ConnectionString` | Подключение к SQLite | `Data Source=data/slopworks.db` |
+| `Storage__FilesDirectory` | Каталог загруженных PDF | `data/files` |
+| `Upload__MaxRequestBodyBytes` | Лимит тела multipart-запроса | `20971520` (20 МиБ) |
+| `Worker__PollIntervalMs` | Пауза между опросами очереди | `100` |
+| `Worker__Enabled` | Включение фоновой обработки | `true` |
+
 ## Стек
 
 C#, .NET, ASP.NET Core, Entity Framework Core с миграциями, SQLite с переходом на PostgreSQL, xUnit.
