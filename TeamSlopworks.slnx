@@ -9,5 +9,6 @@
     <Project Path="tests/TeamSlopworks.Api.Tests/TeamSlopworks.Api.Tests.csproj" />
     <Project Path="tests/TeamSlopworks.Application.Tests/TeamSlopworks.Application.Tests.csproj" />
     <Project Path="tests/TeamSlopworks.Domain.Tests/TeamSlopworks.Domain.Tests.csproj" />
+    <Project Path="tests/TeamSlopworks.Infrastructure.Tests/TeamSlopworks.Infrastructure.Tests.csproj" />
   </Folder>
 </Solution>
