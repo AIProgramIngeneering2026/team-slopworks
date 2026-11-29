@@ -23,7 +23,20 @@ public sealed record JobState(JobStatus Status, JobResult? Result = null, string
 public sealed class Job
 {
     private readonly object _transitionLock = new();
-    private volatile JobState _snapshot = new(JobStatus.Created);
+    private volatile JobState _snapshot;
+
+    public Job() : this(new JobState(JobStatus.Created)) { }
+
+    private Job(JobState initialState)
+    {
+        _snapshot = initialState;
+    }
+
+    public static Job Rehydrate(JobState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return new Job(state);
+    }
 
     // Capture State once when reading status and outcome together.
     public JobState State => _snapshot;
