@@ -22,10 +22,12 @@
 Описаны `POST /jobs`, `GET /jobs/{id}`, ответы и ошибки ProblemDetails,
 ключ идемпотентности и представления всех четырёх состояний Job.
 
-## Настройки загрузки
+## Настройки загрузки и хранения
 
 - `Upload__MaxRequestBodyBytes` — лимит всего тела multipart-запроса в байтах. По умолчанию 20 МиБ (20971520 байт).
 - `Upload__PollingIntervalSeconds` — интервал опроса в секундах. По умолчанию 2.
+- `Storage__ConnectionString` задаёт строку подключения SQLite. По умолчанию `Data Source=data/slopworks.db`.
+- `Storage__FilesDirectory` задаёт каталог загруженных PDF. По умолчанию `data/files`.
 
 ## Сборка и тесты
 
