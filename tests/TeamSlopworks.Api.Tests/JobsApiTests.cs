@@ -293,6 +293,7 @@ public sealed class JobsApiTests : IAsyncLifetime
             builder.UseSetting("Storage:ConnectionString", $"Data Source={database};Pooling=False");
             builder.UseSetting("Storage:FilesDirectory", Path.Combine(directory, "files"));
             builder.UseSetting("Upload:MaxRequestBodyBytes", "1024");
+            builder.UseSetting("Worker:Enabled", "false");
         }
     }
 }

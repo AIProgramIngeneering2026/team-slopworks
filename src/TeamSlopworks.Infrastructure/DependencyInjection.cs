@@ -2,9 +2,13 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Storage;
+using TeamSlopworks.Application.Tools;
 using TeamSlopworks.Infrastructure.Files;
 using TeamSlopworks.Infrastructure.Persistence;
+using TeamSlopworks.Infrastructure.Processing;
 
 namespace TeamSlopworks.Infrastructure;
 
@@ -32,6 +36,32 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
         services.AddScoped<IJobRepository, SqliteJobRepository>();
         services.AddSingleton<IFileStorage, LocalFileStorage>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddProcessing(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        services.Configure<WorkerOptions>(configuration.GetSection(WorkerOptions.SectionName));
+
+        // TryAdd keeps the prototype OCR adapter replaceable by a test double.
+        services.TryAddSingleton<IOcrAdapter, SimplePdfOcrAdapter>();
+        services.TryAddSingleton<OcrTool>();
+        services.TryAddSingleton<StatisticsTool>();
+        services.TryAddSingleton<IToolRegistry>(serviceProvider =>
+        {
+            var registry = new ToolRegistry();
+            registry.Register(serviceProvider.GetRequiredService<OcrTool>());
+            registry.Register(serviceProvider.GetRequiredService<StatisticsTool>());
+            return registry;
+        });
+        services.TryAddSingleton<Dispatcher>();
+        services.AddHostedService<JobProcessingWorker>();
 
         return services;
     }
