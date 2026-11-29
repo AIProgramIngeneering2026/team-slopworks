@@ -24,6 +24,18 @@ public sealed class CreateJobRequestValidator(IOptions<UploadOptions> options) :
             return new(null, ApiProblemResults.PayloadProblem(instance, maxBytes));
         }
 
+        try
+        {
+            if (request.ContentLength is null && !await BufferWithinLimitAsync(request, maxBytes, cancellationToken))
+            {
+                return new(null, ApiProblemResults.PayloadProblem(instance, maxBytes));
+            }
+        }
+        catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return new(null, ApiProblemResults.PayloadProblem(instance, maxBytes));
+        }
+
         if (!request.HasFormContentType ||
             !MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType) ||
             !string.Equals(contentType.MediaType.Value, "multipart/form-data", StringComparison.OrdinalIgnoreCase))
@@ -41,11 +53,6 @@ public sealed class CreateJobRequestValidator(IOptions<UploadOptions> options) :
         IFormCollection form;
         try
         {
-            if (request.ContentLength is null && !await BufferWithinLimitAsync(request, maxBytes, cancellationToken))
-            {
-                return new(null, ApiProblemResults.PayloadProblem(instance, maxBytes));
-            }
-
             form = await request.ReadFormAsync(cancellationToken);
         }
         catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status413PayloadTooLarge)

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TeamSlopworks.Api.Errors;
 using TeamSlopworks.Api.Validation;
+using TeamSlopworks.Domain;
 
 namespace TeamSlopworks.Api.Tests;
 
@@ -102,8 +103,26 @@ public sealed class ValidationAndErrorsTests
         AssertProblem(await ValidateAsync(request), 415, "unsupported_media_type", "body");
     }
 
-    [Fact]
-    public async Task HandlerReturnsProblemJsonWithoutExceptionDetails()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OversizedBodyWithoutContentLengthTakesPriority(bool validMediaType)
+    {
+        var request = await CreateRequestAsync("%PDF-"u8.ToArray());
+        request.ContentLength = null;
+        request.Headers.Remove("Idempotency-Key");
+        if (!validMediaType)
+        {
+            request.ContentType = "application/json";
+        }
+
+        AssertProblem(await ValidateAsync(request, request.Body.Length - 1), 413, "payload_too_large", "file");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HandlerReturnsProblemJsonWithoutExceptionDetails(bool invalidTransition)
     {
         using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         using var body = new MemoryStream();
@@ -112,8 +131,10 @@ public sealed class ValidationAndErrorsTests
         context.Response.Body = body;
         var handler = new ApiExceptionHandler(Options.Create(new UploadOptions()));
 
-        Assert.True(await handler.TryHandleAsync(context,
-            new InvalidOperationException("secret /etc/passwd SELECT * FROM Jobs"), CancellationToken.None));
+        var exception = invalidTransition
+            ? new InvalidJobTransitionException(JobStatus.Done, JobStatus.Running)
+            : new InvalidOperationException("secret /etc/passwd SELECT * FROM Jobs");
+        Assert.True(await handler.TryHandleAsync(context, exception, CancellationToken.None));
         Assert.Equal(500, context.Response.StatusCode);
         Assert.Equal("application/problem+json", context.Response.ContentType);
         body.Position = 0;

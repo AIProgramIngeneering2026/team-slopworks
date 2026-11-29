@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.Extensions.Options;
 using TeamSlopworks.Api.Validation;
-using TeamSlopworks.Domain;
 
 namespace TeamSlopworks.Api.Errors;
 
@@ -17,8 +16,6 @@ public sealed class ApiExceptionHandler(IOptions<UploadOptions> options) : IExce
                 ApiProblemResults.PayloadTooLarge(instance, options.Value.MaxRequestBodyBytes),
             BadHttpRequestException => ApiProblemResults.BadRequest(instance,
                 "Не удалось разобрать тело запроса.", "body", "Проверьте формат тела запроса."),
-            InvalidJobTransitionException => ApiProblemResults.FromProblem(ApiProblemResults.Create(
-                409, instance, "processing_failed", "Переход в запрошенное состояние недопустим.")),
             _ => ApiProblemResults.InternalError(instance)
         };
 
