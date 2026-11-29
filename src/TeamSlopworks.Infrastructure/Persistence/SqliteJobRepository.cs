@@ -203,52 +203,78 @@ public sealed class SqliteJobRepository(AppDbContext dbContext) : IJobRepository
 
         _dbContext.ChangeTracker.Clear();
 
+        var runningStatus = JobStatus.Running.ToString();
+        var nextStatus = state.Status.ToString();
+        var now = DateTimeOffset.UtcNow;
+
+        string? resultText = null;
+        long? resultWordCount = null;
+        long? resultCharacterCount = null;
+        string? failureCode = null;
+        string? failureDetail = null;
+        string? failureToolCode = null;
+
+        if (state.Status == JobStatus.Done)
+        {
+            if (state.Result is null)
+            {
+                throw new InvalidOperationException("Completed job must have a non-null result.");
+            }
+
+            resultText = state.Result.Text;
+            resultWordCount = state.Result.WordCount;
+            resultCharacterCount = state.Result.CharacterCount;
+        }
+        else
+        {
+            var failure = state.Failure
+                ?? new JobFailure("processing_failed", state.ErrorReason ?? "Job processing failed.");
+
+            failureCode = failure.Code;
+            failureDetail = failure.Detail;
+            failureToolCode = failure.ToolCode;
+        }
+
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
         try
         {
-            var entity = await _dbContext.Jobs
-                .FirstOrDefaultAsync(j => j.Id == record.Id, cancellationToken)
-                ?? throw new InvalidOperationException($"Job '{record.Id}' was not found.");
+            var updatedRows = await _dbContext.Jobs
+                .Where(j => j.Id == record.Id && j.Status == runningStatus)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(j => j.Status, nextStatus)
+                        .SetProperty(j => j.UpdatedAtUtc, now)
+                        .SetProperty(j => j.ResultText, resultText)
+                        .SetProperty(j => j.ResultWordCount, resultWordCount)
+                        .SetProperty(j => j.ResultCharacterCount, resultCharacterCount)
+                        .SetProperty(j => j.FailureCode, failureCode)
+                        .SetProperty(j => j.FailureDetail, failureDetail)
+                        .SetProperty(j => j.FailureToolCode, failureToolCode),
+                    cancellationToken);
 
-            var previousStatus = entity.Status;
-            var now = DateTimeOffset.UtcNow;
-
-            entity.Status = state.Status.ToString();
-            entity.UpdatedAtUtc = now;
-
-            if (state.Status == JobStatus.Done)
+            if (updatedRows != 1)
             {
-                if (state.Result is null)
+                var currentStatusValue = await _dbContext.Jobs
+                    .AsNoTracking()
+                    .Where(j => j.Id == record.Id)
+                    .Select(j => j.Status)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (currentStatusValue is null)
                 {
-                    throw new InvalidOperationException("Completed job must have a non-null result.");
+                    throw new InvalidOperationException($"Job '{record.Id}' was not found.");
                 }
 
-                entity.ResultText = state.Result.Text;
-                entity.ResultWordCount = state.Result.WordCount;
-                entity.ResultCharacterCount = state.Result.CharacterCount;
-                entity.FailureCode = null;
-                entity.FailureDetail = null;
-                entity.FailureToolCode = null;
-            }
-            else
-            {
-                var failure = state.Failure
-                    ?? new JobFailure("processing_failed", state.ErrorReason ?? "Job processing failed.");
-
-                entity.ResultText = null;
-                entity.ResultWordCount = null;
-                entity.ResultCharacterCount = null;
-                entity.FailureCode = failure.Code;
-                entity.FailureDetail = failure.Detail;
-                entity.FailureToolCode = failure.ToolCode;
+                var currentStatus = Enum.Parse<JobStatus>(currentStatusValue, ignoreCase: false);
+                throw new InvalidJobTransitionException(currentStatus, state.Status);
             }
 
             _dbContext.JobStatusHistory.Add(new JobStatusHistoryEntity
             {
-                JobId = entity.Id,
-                FromStatus = previousStatus,
-                ToStatus = entity.Status,
-                Note = state.Status == JobStatus.Failed ? entity.FailureCode : null,
+                JobId = record.Id,
+                FromStatus = runningStatus,
+                ToStatus = nextStatus,
+                Note = state.Status == JobStatus.Failed ? failureCode : null,
                 ChangedAtUtc = now
             });
 

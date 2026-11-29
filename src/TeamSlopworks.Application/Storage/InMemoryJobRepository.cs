@@ -119,6 +119,11 @@ public sealed class InMemoryJobRepository : IJobRepository
                 throw new InvalidOperationException($"Job '{record.Id}' was not found.");
             }
 
+            if (stored.State.Status != JobStatus.Running)
+            {
+                throw new InvalidJobTransitionException(stored.State.Status, state.Status);
+            }
+
             var previousStatus = stored.State.Status;
             var now = DateTimeOffset.UtcNow;
             stored.State = state;

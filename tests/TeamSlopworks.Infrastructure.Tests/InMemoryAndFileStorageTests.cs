@@ -99,6 +99,17 @@ public sealed class InMemoryAndFileStorageTests : IDisposable
         Assert.NotNull(reloaded);
         Assert.Equal(JobStatus.Done, reloaded.Job.Status);
         Assert.Equal(expected, reloaded.Job.Result);
+
+        var secondJob = new Job();
+        secondJob.Start();
+        secondJob.Complete(new JobResult("stale", 1, 5));
+        var ex = await Assert.ThrowsAsync<InvalidJobTransitionException>(() =>
+            repository.SaveJobOutcomeAsync(claimed with { Job = secondJob }, CancellationToken.None));
+        Assert.Equal(JobStatus.Done, ex.CurrentStatus);
+        Assert.Equal(JobStatus.Done, ex.RequestedStatus);
+
+        var unchanged = await repository.GetByIdAsync(jobId, CancellationToken.None);
+        Assert.Equal(expected, unchanged?.Job.Result);
     }
 
     [Fact]

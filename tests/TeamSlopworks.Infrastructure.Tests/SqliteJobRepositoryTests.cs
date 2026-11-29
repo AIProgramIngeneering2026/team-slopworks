@@ -327,6 +327,116 @@ public sealed class SqliteJobRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveJobOutcome_RejectsStaleWorkerAfterRecovery_WithoutModifyingStateOrHistory()
+    {
+        await MigrateAsync();
+
+        var jobId = Guid.NewGuid();
+        JobRecord claimed;
+
+        await using (var setupContext = CreateDbContext())
+        {
+            var repository = new SqliteJobRepository(setupContext);
+            await repository.CreateOrGetIdempotentAsync(
+                jobId,
+                "idem-stale-1",
+                "hash-stale",
+                "ru",
+                $"{jobId:D}.pdf",
+                CancellationToken.None);
+
+            claimed = (await repository.TryClaimNextCreatedJobAsync(CancellationToken.None))!;
+            Assert.Equal(1, await repository.RecoverInterruptedJobsAsync(CancellationToken.None));
+        }
+
+        await using (var staleContext = CreateDbContext())
+        {
+            var repository = new SqliteJobRepository(staleContext);
+            claimed.Job.Start();
+            claimed.Job.Complete(new JobResult("stale result", 2, 12));
+
+            var ex = await Assert.ThrowsAsync<InvalidJobTransitionException>(() =>
+                repository.SaveJobOutcomeAsync(claimed, CancellationToken.None));
+            Assert.Equal(JobStatus.Failed, ex.CurrentStatus);
+            Assert.Equal(JobStatus.Done, ex.RequestedStatus);
+        }
+
+        await using (var verifyContext = CreateDbContext())
+        {
+            var repository = new SqliteJobRepository(verifyContext);
+            var persisted = await repository.GetByIdAsync(jobId, CancellationToken.None);
+
+            Assert.NotNull(persisted);
+            Assert.Equal(JobStatus.Failed, persisted.Job.Status);
+            Assert.Null(persisted.Job.Result);
+            Assert.Equal("processing_interrupted", persisted.Job.Failure?.Code);
+
+            var history = await verifyContext.JobStatusHistory
+                .AsNoTracking()
+                .Where(h => h.JobId == jobId)
+                .OrderBy(h => h.Id)
+                .Select(h => new { h.FromStatus, h.ToStatus })
+                .ToListAsync();
+
+            Assert.Equal(3, history.Count);
+            Assert.Equal("Created", history[0].ToStatus);
+            Assert.Equal("Running", history[1].ToStatus);
+            Assert.Equal("Failed", history[2].ToStatus);
+        }
+    }
+
+    [Fact]
+    public async Task SaveJobOutcome_RejectsDuplicateSaveAfterDone_WithoutModifyingStateOrHistory()
+    {
+        await MigrateAsync();
+
+        var jobId = Guid.NewGuid();
+        var originalResult = new JobResult("first result", 2, 12);
+
+        await using (var context = CreateDbContext())
+        {
+            var repository = new SqliteJobRepository(context);
+            await repository.CreateOrGetIdempotentAsync(
+                jobId,
+                "idem-dup-done",
+                "hash-dup-done",
+                "en",
+                $"{jobId:D}.pdf",
+                CancellationToken.None);
+
+            var claimed = (await repository.TryClaimNextCreatedJobAsync(CancellationToken.None))!;
+            claimed.Job.Start();
+            claimed.Job.Complete(originalResult);
+            await repository.SaveJobOutcomeAsync(claimed, CancellationToken.None);
+
+            var secondJob = new Job();
+            secondJob.Start();
+            secondJob.Complete(new JobResult("overwritten result", 2, 18));
+            var duplicateRecord = claimed with { Job = secondJob };
+
+            var ex = await Assert.ThrowsAsync<InvalidJobTransitionException>(() =>
+                repository.SaveJobOutcomeAsync(duplicateRecord, CancellationToken.None));
+            Assert.Equal(JobStatus.Done, ex.CurrentStatus);
+            Assert.Equal(JobStatus.Done, ex.RequestedStatus);
+        }
+
+        await using (var verifyContext = CreateDbContext())
+        {
+            var repository = new SqliteJobRepository(verifyContext);
+            var persisted = await repository.GetByIdAsync(jobId, CancellationToken.None);
+
+            Assert.NotNull(persisted);
+            Assert.Equal(JobStatus.Done, persisted.Job.Status);
+            Assert.Equal(originalResult, persisted.Job.Result);
+
+            var doneHistoryCount = await verifyContext.JobStatusHistory
+                .AsNoTracking()
+                .CountAsync(h => h.JobId == jobId && h.ToStatus == "Done");
+            Assert.Equal(1, doneHistoryCount);
+        }
+    }
+
+    [Fact]
     public async Task AddInfrastructure_CreatesSqliteDirectoryAndAppliesMigrations()
     {
         var nestedDbPath = Path.Combine(_tempDir, "nested", "sub", "app.db");
