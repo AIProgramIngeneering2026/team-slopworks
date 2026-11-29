@@ -107,7 +107,7 @@ internal static class JobEndpoints
         CancellationToken cancellationToken)
     {
         var instance = context.Request.Path.Value ?? $"/jobs/{id}";
-        if (!Guid.TryParse(id, out var jobId))
+        if (id.Length != 36 || !Guid.TryParseExact(id, "D", out var jobId))
         {
             return ApiProblemResults.BadRequest(instance,
                 "Идентификатор задания должен быть корректным UUID.", "id", "Ожидается корректный UUID.");

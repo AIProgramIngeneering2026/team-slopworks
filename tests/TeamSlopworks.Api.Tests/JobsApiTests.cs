@@ -51,6 +51,10 @@ public sealed class JobsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(2), get.Headers.RetryAfter?.Delta);
         Assert.Equal(id, await AssertCreatedBodyAsync(get));
+
+        using var uppercase = await _client.GetAsync($"/jobs/{id.ToString("D").ToUpperInvariant()}");
+        Assert.Equal(HttpStatusCode.OK, uppercase.StatusCode);
+        Assert.Equal(id, await AssertCreatedBodyAsync(uppercase));
     }
 
     [Fact]
@@ -117,6 +121,21 @@ public sealed class JobsApiTests : IAsyncLifetime
         Assert.False(await db.Jobs.AnyAsync());
         Assert.False(await db.IdempotencyRecords.AnyAsync());
         Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "files")));
+    }
+
+    [Theory]
+    [InlineData("N")]
+    [InlineData("B")]
+    [InlineData("P")]
+    public async Task GetJobs_NonStandardUuid_Returns400(string format)
+    {
+        var id = Guid.NewGuid().ToString(format);
+        using var response = await _client.GetAsync($"/jobs/{id}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_request", document.RootElement.GetProperty("code").GetString());
+        Assert.True(document.RootElement.GetProperty("errors").TryGetProperty("id", out _));
     }
 
     [Fact]
