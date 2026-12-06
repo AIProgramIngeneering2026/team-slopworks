@@ -51,6 +51,7 @@ python3 scripts/check-coverage.py --results-dir TestResults --min-total 80 --min
 Пороги покрытия (проверяются в CI):
 - общий line coverage — не ниже **80%**;
 - критические сборки ядра (`TeamSlopworks.Domain`, `TeamSlopworks.Application`) — не ниже **85%**;
+- проверка полноты отчётов — в `TestResults` должно быть не меньше 4 Cobertura-отчётов и присутствовать все 4 рабочие сборки (`Api`, `Application`, `Domain`, `Infrastructure`);
 - автогенерируемые миграции EF Core (`Persistence/Migrations/*.cs`) и `obj/` исключены через [`coverlet.runsettings`](coverlet.runsettings).
 
 Стратегия тестирования описана в [`docs/testing.md`](docs/testing.md).

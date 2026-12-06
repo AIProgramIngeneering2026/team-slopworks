@@ -9,6 +9,15 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+DEFAULT_CORE_ASSEMBLIES = "TeamSlopworks.Domain,TeamSlopworks.Application"
+DEFAULT_EXPECTED_ASSEMBLIES = (
+    "TeamSlopworks.Api,"
+    "TeamSlopworks.Application,"
+    "TeamSlopworks.Domain,"
+    "TeamSlopworks.Infrastructure"
+)
+DEFAULT_MIN_REPORTS = 4
+
 
 def normalize_path(raw_path: str) -> str:
     """Normalize path separators and collapse redundant segments for cross-platform merging."""
@@ -108,6 +117,10 @@ def calc_pct(covered: int, valid: int) -> float:
     return (covered / valid * 100.0) if valid > 0 else 0.0
 
 
+def parse_csv(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Check merged Cobertura line coverage against project thresholds."
@@ -131,10 +144,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--core-assemblies",
-        default="TeamSlopworks.Domain,TeamSlopworks.Application",
+        default=DEFAULT_CORE_ASSEMBLIES,
+        help=f"Comma-separated list of core assembly names (default: {DEFAULT_CORE_ASSEMBLIES}).",
+    )
+    parser.add_argument(
+        "--expected-assemblies",
+        default=DEFAULT_EXPECTED_ASSEMBLIES,
         help=(
-            "Comma-separated list of core assembly names "
-            "(default: TeamSlopworks.Domain,TeamSlopworks.Application)."
+            "Comma-separated list of assemblies that must be present in the merged report "
+            f"(default: {DEFAULT_EXPECTED_ASSEMBLIES})."
+        ),
+    )
+    parser.add_argument(
+        "--min-reports",
+        type=int,
+        default=DEFAULT_MIN_REPORTS,
+        help=(
+            "Minimum number of coverage.cobertura.xml files expected in results-dir "
+            f"(default: {DEFAULT_MIN_REPORTS})."
         ),
     )
     return parser.parse_args(argv)
@@ -166,10 +193,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    core_assemblies = [
-        name.strip() for name in args.core_assemblies.split(",") if name.strip()
-    ]
+    core_assemblies = parse_csv(args.core_assemblies)
     core_set = set(core_assemblies)
+    expected_assemblies = parse_csv(args.expected_assemblies)
 
     total_covered = sum(covered for covered, _ in assembly_stats.values())
     total_valid = sum(valid for _, valid in assembly_stats.values())
@@ -188,6 +214,17 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     failures: list[str] = []
+    if args.min_reports > 0 and len(report_files) < args.min_reports:
+        failures.append(
+            f"expected at least {args.min_reports} coverage report(s), found {len(report_files)}"
+        )
+
+    for expected_name in expected_assemblies:
+        if expected_name not in assembly_stats or assembly_stats[expected_name][1] == 0:
+            failures.append(
+                f"expected assembly '{expected_name}' is missing from coverage report"
+            )
+
     if total_valid == 0 or total_pct < args.min_total:
         failures.append(
             f"TOTAL line coverage {total_pct:.1f}% is below minimum {args.min_total:.1f}%"
@@ -195,7 +232,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for core_name in core_assemblies:
         if core_name not in assembly_stats:
-            failures.append(f"core assembly '{core_name}' is missing from coverage report")
+            if core_name not in expected_assemblies:
+                failures.append(f"core assembly '{core_name}' is missing from coverage report")
             continue
         covered, valid = assembly_stats[core_name]
         pct = calc_pct(covered, valid)
