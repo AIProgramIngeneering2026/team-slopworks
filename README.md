@@ -34,9 +34,26 @@
 Требуется .NET SDK 10 (см. `global.json`).
 
 ```bash
-dotnet build
-dotnet test
+dotnet build TeamSlopworks.slnx
+dotnet test TeamSlopworks.slnx
 ```
+
+### Покрытие кода
+
+Запуск тестов со сбором Cobertura-отчётов и проверкой порогов покрытия (требуется Python 3):
+
+```bash
+rm -rf TestResults
+dotnet test TeamSlopworks.slnx --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory TestResults
+python3 scripts/check-coverage.py --results-dir TestResults --min-total 80 --min-core 85
+```
+
+Пороги покрытия (проверяются в CI):
+- общий line coverage — не ниже **80%**;
+- критические сборки ядра (`TeamSlopworks.Domain`, `TeamSlopworks.Application`) — не ниже **85%**;
+- автогенерируемые миграции EF Core (`Persistence/Migrations/*.cs`) и `obj/` исключены через [`coverlet.runsettings`](coverlet.runsettings).
+
+Стратегия тестирования описана в [`docs/testing.md`](docs/testing.md).
 
 ## Запуск сервиса
 
