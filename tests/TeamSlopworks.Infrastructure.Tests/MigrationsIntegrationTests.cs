@@ -130,7 +130,6 @@ public sealed class MigrationsIntegrationTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         if (Directory.Exists(_directory.FullName))
         {
             Directory.Delete(_directory.FullName, recursive: true);
@@ -158,7 +157,8 @@ public sealed class MigrationsIntegrationTests : IDisposable
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT name FROM sqlite_master WHERE type = '{objectType}';";
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = $type;";
+        command.Parameters.AddWithValue("$type", objectType);
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {

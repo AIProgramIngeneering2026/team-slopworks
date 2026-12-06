@@ -6,7 +6,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -90,7 +89,6 @@ public sealed class P5IntegrationAndE2ETests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
     }
@@ -132,7 +130,6 @@ public sealed class P5IntegrationAndE2ETests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
     }
@@ -175,7 +172,6 @@ public sealed class P5IntegrationAndE2ETests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
     }
@@ -242,7 +238,6 @@ public sealed class P5IntegrationAndE2ETests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
     }
@@ -266,11 +261,11 @@ public sealed class P5IntegrationAndE2ETests
                 workerEnabled: false);
             var client = factory.CreateClient();
 
-            HttpResponseMessage response;
             int expectedStatus;
             string expectedCode;
             string expectedInstance;
             string? expectedField;
+            Func<Task<HttpResponseMessage>> send;
 
             switch (scenario)
             {
@@ -279,7 +274,7 @@ public sealed class P5IntegrationAndE2ETests
                     expectedCode = "invalid_request";
                     expectedInstance = "/jobs/not-a-uuid";
                     expectedField = "id";
-                    response = await client.GetAsync(expectedInstance);
+                    send = () => client.GetAsync(expectedInstance);
                     break;
 
                 case "not-found":
@@ -287,7 +282,7 @@ public sealed class P5IntegrationAndE2ETests
                     expectedCode = "job_not_found";
                     expectedInstance = $"/jobs/{Guid.NewGuid():D}";
                     expectedField = null;
-                    response = await client.GetAsync(expectedInstance);
+                    send = () => client.GetAsync(expectedInstance);
                     break;
 
                 case "unsupported-media-type":
@@ -295,7 +290,7 @@ public sealed class P5IntegrationAndE2ETests
                     expectedCode = "unsupported_media_type";
                     expectedInstance = "/jobs";
                     expectedField = "body";
-                    response = await PostJsonAsync(client, "p5-errors-media");
+                    send = () => PostJsonAsync(client, "p5-errors-media");
                     break;
 
                 case "unsupported-file-format":
@@ -303,7 +298,7 @@ public sealed class P5IntegrationAndE2ETests
                     expectedCode = "unsupported_file_format";
                     expectedInstance = "/jobs";
                     expectedField = "file";
-                    response = await PostJobAsync(
+                    send = () => PostJobAsync(
                         client,
                         [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00],
                         "p5-errors-zip");
@@ -314,7 +309,7 @@ public sealed class P5IntegrationAndE2ETests
                     expectedCode = "invalid_parameters";
                     expectedInstance = "/jobs";
                     expectedField = "parameters.language";
-                    response = await PostJobAsync(
+                    send = () => PostJobAsync(
                         client,
                         Pdf,
                         "p5-errors-parameters",
@@ -326,45 +321,42 @@ public sealed class P5IntegrationAndE2ETests
             }
 
             // Act
-            using (response)
+            using var response = await send();
+            var body = await response.Content.ReadAsStringAsync();
+
+            // Assert
+            Assert.Equal((HttpStatusCode)expectedStatus, response.StatusCode);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+
+            using var document = JsonDocument.Parse(body);
+            var problem = document.RootElement;
+
+            Assert.Equal("about:blank", problem.GetProperty("type").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("title").GetString()));
+            Assert.Equal(expectedStatus, problem.GetProperty("status").GetInt32());
+            Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("detail").GetString()));
+            Assert.Equal(expectedInstance, problem.GetProperty("instance").GetString());
+            Assert.Equal(expectedCode, problem.GetProperty("code").GetString());
+
+            var errors = problem.GetProperty("errors");
+            Assert.Equal(JsonValueKind.Object, errors.ValueKind);
+            if (expectedField is null)
             {
-                var body = await response.Content.ReadAsStringAsync();
+                Assert.Empty(errors.EnumerateObject());
+            }
+            else
+            {
+                Assert.True(errors.TryGetProperty(expectedField, out var messages));
+                Assert.NotEmpty(messages.EnumerateArray());
+            }
 
-                // Assert
-                Assert.Equal((HttpStatusCode)expectedStatus, response.StatusCode);
-                Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-
-                using var document = JsonDocument.Parse(body);
-                var problem = document.RootElement;
-
-                Assert.Equal("about:blank", problem.GetProperty("type").GetString());
-                Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("title").GetString()));
-                Assert.Equal(expectedStatus, problem.GetProperty("status").GetInt32());
-                Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("detail").GetString()));
-                Assert.Equal(expectedInstance, problem.GetProperty("instance").GetString());
-                Assert.Equal(expectedCode, problem.GetProperty("code").GetString());
-
-                var errors = problem.GetProperty("errors");
-                Assert.Equal(JsonValueKind.Object, errors.ValueKind);
-                if (expectedField is null)
-                {
-                    Assert.Empty(errors.EnumerateObject());
-                }
-                else
-                {
-                    Assert.True(errors.TryGetProperty(expectedField, out var messages));
-                    Assert.NotEmpty(messages.EnumerateArray());
-                }
-
-                foreach (var forbidden in new[] { "StackTrace", "SELECT", "/etc/passwd" })
-                {
-                    Assert.DoesNotContain(forbidden, body, StringComparison.OrdinalIgnoreCase);
-                }
+            foreach (var forbidden in new[] { "StackTrace", "SELECT", "/etc/passwd" })
+            {
+                Assert.DoesNotContain(forbidden, body, StringComparison.OrdinalIgnoreCase);
             }
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             directory.Delete(recursive: true);
         }
     }
