@@ -122,6 +122,21 @@ public sealed class CoreApplicationUnitTests
         Assert.Empty(adapter.Calls);
     }
 
+    [Fact]
+    public async Task test_ocr_tool_when_input_is_null_returns_invalid_parameters_without_calling_adapter()
+    {
+        // Arrange
+        var adapter = new OcrAdapterSpy();
+        var tool = new OcrTool(adapter);
+
+        // Act
+        var result = await tool.ExecuteAsync(null!, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("invalid_parameters", Assert.IsType<ToolResult<string>.Failure>(result).Error.Code);
+        Assert.Empty(adapter.Calls);
+    }
+
     [Theory]
     [InlineData("hello world", 2L, 11L)]
     [InlineData("  one \t two\nthree  ", 3L, 19L)]
@@ -151,6 +166,19 @@ public sealed class CoreApplicationUnitTests
 
         // Act
         var result = await tool.ExecuteAsync(input, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("invalid_parameters", Assert.IsType<ToolResult<StatisticsToolOutput>.Failure>(result).Error.Code);
+    }
+
+    [Fact]
+    public async Task test_statistics_tool_when_input_is_null_returns_invalid_parameters()
+    {
+        // Arrange
+        var tool = new StatisticsTool();
+
+        // Act
+        var result = await tool.ExecuteAsync(null!, CancellationToken.None);
 
         // Assert
         Assert.Equal("invalid_parameters", Assert.IsType<ToolResult<StatisticsToolOutput>.Failure>(result).Error.Code);
@@ -219,6 +247,62 @@ public sealed class CoreApplicationUnitTests
         Assert.Equal("processing_failed", failure.Code);
         Assert.DoesNotContain(privateMessage, failure.Detail, StringComparison.OrdinalIgnoreCase);
         Assert.Null(job.Result);
+    }
+
+    [Fact]
+    public async Task test_dispatcher_when_plan_throws_exception_fails_job_safely_without_leaking_exception()
+    {
+        // Arrange
+        const string privateMessage = "secret plan error";
+        var job = new Job();
+        var dispatcher = new Dispatcher(new ToolRegistry());
+        JobPlan plan = (_, _) => throw new InvalidOperationException(privateMessage);
+
+        // Act
+        await dispatcher.RunAsync(job, plan);
+
+        // Assert
+        Assert.Equal(JobStatus.Failed, job.Status);
+        var failure = Assert.IsType<JobFailure>(job.Failure);
+        Assert.Equal("processing_failed", failure.Code);
+        Assert.DoesNotContain(privateMessage, failure.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(job.Result);
+    }
+
+    [Fact]
+    public async Task test_dispatcher_when_job_is_null_throws_argument_null()
+    {
+        // Arrange
+        var dispatcher = new Dispatcher(new ToolRegistry());
+        var planCalls = 0;
+        JobPlan plan = (_, _) =>
+        {
+            planCalls++;
+            return Task.FromResult<ToolResult<JobResult>>(new ToolResult<JobResult>.Success(new JobResult("", 0, 0)));
+        };
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => dispatcher.RunAsync(null!, plan));
+
+        // Assert
+        Assert.Equal("job", Assert.IsType<ArgumentNullException>(exception).ParamName);
+        Assert.Equal(0, planCalls);
+    }
+
+    [Fact]
+    public async Task test_dispatcher_when_plan_is_null_throws_argument_null_and_preserves_state()
+    {
+        // Arrange
+        var dispatcher = new Dispatcher(new ToolRegistry());
+        var job = new Job();
+        var initialState = job.State;
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => dispatcher.RunAsync(job, null!));
+
+        // Assert
+        Assert.Equal("plan", Assert.IsType<ArgumentNullException>(exception).ParamName);
+        Assert.Same(initialState, job.State);
     }
 
     [Theory]
