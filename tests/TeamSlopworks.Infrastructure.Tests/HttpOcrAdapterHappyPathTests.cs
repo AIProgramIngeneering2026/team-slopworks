@@ -246,14 +246,21 @@ public sealed class HttpOcrAdapterHappyPathTests
         Assert.False(firstResponse.Headers.Contains("X-Ocr-Contract-Version"));
         Assert.Equal("yes", Assert.Single(firstResponse.Headers.GetValues("X-Custom-Test")));
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await httpClient.PostAsync(
-                new Uri(server.BaseUri, "v1/ocr/recognize"),
-                new ByteArrayContent(SamplePdf),
-                cts.Token));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var hangingRequest = httpClient.PostAsync(
+            new Uri(server.BaseUri, "v1/ocr/recognize"),
+            new ByteArrayContent(SamplePdf),
+            cts.Token);
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (server.Requests.Count < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
 
         Assert.Equal(2, server.Requests.Count);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => hangingRequest);
     }
 
     private static HttpOcrAdapter CreateAdapter(HttpClient httpClient, string baseUrl) =>

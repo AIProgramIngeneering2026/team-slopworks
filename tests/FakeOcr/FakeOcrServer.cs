@@ -142,31 +142,30 @@ public sealed class FakeOcrServer : IAsyncDisposable
                 break;
             }
 
-            Task? handlerTask = null;
-            handlerTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await HandleClientAsync(client, ct);
-                }
-                finally
-                {
-                    lock (_sync)
-                    {
-                        _activeClients.Remove(client);
-                        if (handlerTask is not null)
-                        {
-                            _activeHandlers.Remove(handlerTask);
-                        }
-                    }
-
-                    client.Dispose();
-                }
-            });
-
             lock (_sync)
             {
                 _activeClients.Add(client);
+                Task? handlerTask = null;
+                handlerTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleClientAsync(client, ct);
+                    }
+                    finally
+                    {
+                        lock (_sync)
+                        {
+                            _activeClients.Remove(client);
+                            if (handlerTask is not null)
+                            {
+                                _activeHandlers.Remove(handlerTask);
+                            }
+                        }
+
+                        client.Dispose();
+                    }
+                });
                 _activeHandlers.Add(handlerTask);
             }
         }
