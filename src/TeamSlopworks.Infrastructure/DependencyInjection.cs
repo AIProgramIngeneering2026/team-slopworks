@@ -66,7 +66,7 @@ public static class DependencyInjection
                 TimeSpan.FromMilliseconds(ocrOptions.RetryDelayMs));
         });
         services.TryAddSingleton<IOcrResponseValidator, OcrResponseValidator>();
-        services.TryAddSingleton(_ => new HttpClient());
+        services.TryAddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
 
         // TryAdd keeps the OCR adapter replaceable by a test double.
         services.TryAddSingleton<IOcrAdapter>(serviceProvider =>
