@@ -17,10 +17,11 @@ public sealed class OcrTimeoutTests
         await using var server = new FakeOcrServer();
         server.SetDefaultResponse(new FakeOcrResponse(HangForever: true));
 
-        var job = await RunJobAsync(server, attemptTimeoutMs: 150, totalTimeoutMs: 500);
+        var job = await RunJobAsync(server, attemptTimeoutMs: 750, totalTimeoutMs: 2500);
 
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Equal("ocr_timeout", job.Failure?.Code);
+        Assert.Equal("OCR attempt exceeded timeout of 750 ms.", job.Failure?.Detail);
         Assert.Null(job.Result);
         Assert.NotEmpty(server.Requests);
     }
@@ -29,13 +30,13 @@ public sealed class OcrTimeoutTests
     public async Task Dispatcher_WhenOcrIsSlow_StopsAtTotalDeadline()
     {
         await using var server = new FakeOcrServer();
-        server.SetDefaultResponse(new FakeOcrResponse(DelayBeforeHeaders: TimeSpan.FromSeconds(2)));
+        server.SetDefaultResponse(new FakeOcrResponse(DelayBeforeHeaders: TimeSpan.FromSeconds(4)));
 
-        var job = await RunJobAsync(server, attemptTimeoutMs: 150, totalTimeoutMs: 250);
+        var job = await RunJobAsync(server, attemptTimeoutMs: 750, totalTimeoutMs: 1100);
 
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Equal("ocr_timeout", job.Failure?.Code);
-        Assert.Equal("OCR operation exceeded total timeout of 250 ms.", job.Failure?.Detail);
+        Assert.Equal("OCR operation exceeded total timeout of 1100 ms.", job.Failure?.Detail);
         Assert.Null(job.Result);
         Assert.InRange(server.Requests.Count, 1, 2);
     }
