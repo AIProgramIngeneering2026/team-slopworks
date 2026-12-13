@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Tools;
@@ -46,6 +48,29 @@ public sealed class OcrContractAndContentTests
             StatusCode: statusCode, Body: statusCode == 204 ? string.Empty : ValidBody));
 
         AssertFailed(job, expectedCode);
+    }
+
+    [Fact]
+    public async Task RedirectWithLocation_FailsJobWithoutFollowingRedirect()
+    {
+        await using var server = new FakeOcrServer();
+        server.Enqueue(new FakeOcrResponse(
+            StatusCode: 302,
+            ExtraHeaders: new Dictionary<string, string> { ["Location"] = "/redirected" }));
+        server.SetDefaultResponse(new FakeOcrResponse(Body: ValidBody));
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Ocr:BaseUrl"] = server.BaseUri.ToString() })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddProcessing(configuration);
+        await using var provider = services.BuildServiceProvider();
+        var dispatcher = provider.GetRequiredService<Dispatcher>();
+
+        var job = await RunPlanAsync(dispatcher);
+
+        AssertFailed(job, "ocr_invalid_response");
+        Assert.Equal("/v1/ocr/recognize", Assert.Single(server.Requests).Path);
     }
 
     [Theory]
@@ -110,7 +135,6 @@ public sealed class OcrContractAndContentTests
         await using var server = new FakeOcrServer();
         server.SetDefaultResponse(response);
         using var httpClient = new HttpClient();
-        using var cancellationSource = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var adapter = new HttpOcrAdapter(
             httpClient,
             Options.Create(new OcrOptions { BaseUrl = server.BaseUri.ToString() }),
@@ -119,7 +143,12 @@ public sealed class OcrContractAndContentTests
         var registry = new ToolRegistry();
         registry.Register(new OcrTool(adapter));
         registry.Register(new StatisticsTool());
-        var dispatcher = new Dispatcher(registry);
+        return await RunPlanAsync(new Dispatcher(registry));
+    }
+
+    private static async Task<Job> RunPlanAsync(Dispatcher dispatcher)
+    {
+        using var cancellationSource = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var plan = DocumentProcessingPlan.Create(
             _ => ValueTask.FromResult<Stream>(new MemoryStream(SamplePdf)), "ru");
         var job = new Job();
