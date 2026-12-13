@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\FakeOcr\FakeOcrServer.cs" Link="FakeOcrServer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TeamSlopworks.Api\TeamSlopworks.Api.csproj" />
   </ItemGroup>
 

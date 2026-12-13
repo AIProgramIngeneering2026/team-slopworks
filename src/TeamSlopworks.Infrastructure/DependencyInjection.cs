@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Storage;
 using TeamSlopworks.Application.Tools;
@@ -48,9 +49,36 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.Configure<WorkerOptions>(configuration.GetSection(WorkerOptions.SectionName));
+        services.Configure<OcrOptions>(configuration.GetSection(OcrOptions.SectionName));
 
-        // TryAdd keeps the prototype OCR adapter replaceable by a test double.
-        services.TryAddSingleton<IOcrAdapter, SimplePdfOcrAdapter>();
+        services.TryAddSingleton(serviceProvider =>
+        {
+            var ocrOptions = serviceProvider.GetRequiredService<IOptions<OcrOptions>>().Value;
+            return new OcrTimeoutPolicy(
+                TimeSpan.FromMilliseconds(ocrOptions.AttemptTimeoutMs),
+                TimeSpan.FromMilliseconds(ocrOptions.TotalTimeoutMs));
+        });
+        services.TryAddSingleton(serviceProvider =>
+        {
+            var ocrOptions = serviceProvider.GetRequiredService<IOptions<OcrOptions>>().Value;
+            return new OcrRetryPolicy(
+                ocrOptions.MaxRetries,
+                TimeSpan.FromMilliseconds(ocrOptions.RetryDelayMs));
+        });
+        services.TryAddSingleton<IOcrResponseValidator, OcrResponseValidator>();
+        services.TryAddSingleton(_ => new HttpClient());
+
+        // TryAdd keeps the OCR adapter replaceable by a test double.
+        services.TryAddSingleton<IOcrAdapter>(serviceProvider =>
+        {
+            var ocrOptions = serviceProvider.GetRequiredService<IOptions<OcrOptions>>();
+            if (string.IsNullOrWhiteSpace(ocrOptions.Value.BaseUrl))
+            {
+                return new SimplePdfOcrAdapter();
+            }
+
+            return ActivatorUtilities.CreateInstance<HttpOcrAdapter>(serviceProvider);
+        });
         services.TryAddSingleton<OcrTool>();
         services.TryAddSingleton<StatisticsTool>();
         services.TryAddSingleton<IToolRegistry>(serviceProvider =>

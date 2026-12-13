@@ -16,7 +16,9 @@ public sealed class JobProcessingWorker(
     IServiceScopeFactory scopeFactory,
     Dispatcher dispatcher,
     IOptions<WorkerOptions> options,
-    ILogger<JobProcessingWorker> logger) : BackgroundService
+    ILogger<JobProcessingWorker> logger,
+    OcrTimeoutPolicy? timeoutPolicy = null,
+    OcrRetryPolicy? retryPolicy = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -69,7 +71,9 @@ public sealed class JobProcessingWorker(
                 {
                     var plan = DocumentProcessingPlan.Create(
                         cancellationToken => fileStorage.OpenReadAsync(record.FilePath, cancellationToken),
-                        record.Language);
+                        record.Language,
+                        timeoutPolicy: timeoutPolicy,
+                        retryPolicy: retryPolicy);
                     await dispatcher.RunAsync(record.Job, plan, stoppingToken);
                     await repository.SaveJobOutcomeAsync(record, stoppingToken);
                 }

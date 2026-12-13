@@ -33,9 +33,16 @@
 
 Требуется .NET SDK 10 (см. `global.json`).
 
+Запуск всех тестов (включая интеграционные и контрактные тесты внешней OCR-интеграции против встроенного fake-сервера без учётных данных внешнего сервиса) выполняется одной командой:
+
+```bash
+dotnet test TeamSlopworks.slnx
+```
+
+Сборка без запуска тестов:
+
 ```bash
 dotnet build TeamSlopworks.slnx
-dotnet test TeamSlopworks.slnx
 ```
 
 ### Покрытие кода
@@ -78,6 +85,11 @@ dotnet run --project src/TeamSlopworks.Api
 | `Upload__MaxRequestBodyBytes` | Лимит тела multipart-запроса | `20971520` (20 МиБ) |
 | `Worker__PollIntervalMs` | Пауза между опросами очереди | `100` |
 | `Worker__Enabled` | Включение фоновой обработки | `true` |
+| `Ocr__BaseUrl` | Базовый URL внешнего HTTP OCR-сервиса (`POST /v1/ocr/recognize`); если пусто — используется встроенный `SimplePdfOcrAdapter` | `""` |
+| `Ocr__AttemptTimeoutMs` | Таймаут одной попытки обращения к OCR (мс) | `5000` |
+| `Ocr__TotalTimeoutMs` | Общий лимит ожидания OCR с учётом повторов (мс) | `12000` |
+| `Ocr__MaxRetries` | Максимальное число повторов OCR при `ocr_timeout` | `1` |
+| `Ocr__RetryDelayMs` | Пауза перед повтором OCR (мс) | `0` |
 
 ## Стек
 
