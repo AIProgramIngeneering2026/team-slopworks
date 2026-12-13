@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using TeamSlopworks.Application.Tools;
 
 namespace TeamSlopworks.Application.Processing;
@@ -19,8 +20,8 @@ public sealed class OcrRetryPolicy
     /// <summary>
     /// Error codes that are safe to retry. Every other OCR failure is terminal.
     /// </summary>
-    public static IReadOnlySet<string> RetryableErrorCodes { get; } =
-        new HashSet<string>(StringComparer.Ordinal) { "ocr_timeout" };
+    public static FrozenSet<string> RetryableErrorCodes { get; } =
+        new[] { "ocr_timeout" }.ToFrozenSet(StringComparer.Ordinal);
 
     public static OcrRetryPolicy Default { get; } = new(1, TimeSpan.Zero);
 

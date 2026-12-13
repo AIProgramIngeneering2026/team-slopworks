@@ -46,7 +46,10 @@ public sealed class OcrIntegrationE2ETests
             var result = job.GetProperty("result");
             Assert.Equal("Текст после повтора", result.GetProperty("text").GetString());
             Assert.Equal(3L, result.GetProperty("wordCount").GetInt64());
+            Assert.Equal(19L, result.GetProperty("characterCount").GetInt64());
+
             Assert.Equal(2, server.Requests.Count);
+            Assert.All(server.Requests, request => Assert.Equal(Pdf, request.BodyBytes));
         }
         finally
         {
