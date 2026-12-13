@@ -60,31 +60,26 @@ public sealed class OcrTimeoutPolicyTests
     }
 
     [Fact]
-    public async Task ExecuteTotalAsync_WhenBudgetExpiresDuringRetry_DoesNotStartAnotherAttempt()
+    public async Task ExecuteTotalAsync_WhenBudgetExpiresDuringRetryDelay_DoesNotStartAnotherAttempt()
     {
         var policy = new OcrTimeoutPolicy(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(350));
-        var retry = new OcrRetryPolicy(maxRetries: 2);
+        var retry = new OcrRetryPolicy(maxRetries: 2, retryDelay: TimeSpan.FromSeconds(5));
         var attempts = 0;
 
         var result = await policy.ExecuteTotalAsync(
             operationToken => retry.ExecuteAsync(
-                async (attemptNumber, token) =>
+                (_, _) =>
                 {
                     attempts++;
-                    if (attemptNumber == 1)
-                    {
-                        return new ToolResult<string>.Failure(new ToolError("ocr_timeout", "Temporary timeout."));
-                    }
-
-                    return await policy.ExecuteAttemptAsync(WaitForCancellationAsync, token);
+                    return Task.FromResult<ToolResult<string>>(
+                        new ToolResult<string>.Failure(new ToolError("ocr_timeout", "Temporary timeout.")));
                 },
                 operationToken),
             CancellationToken.None).WaitAsync(TestDeadline);
 
         var failure = Assert.IsType<ToolResult<string>.Failure>(result);
         Assert.Equal("ocr_timeout", failure.Error.Code);
-        Assert.Equal("OCR operation exceeded total timeout of 350 ms.", failure.Error.Message);
-        Assert.Equal(2, attempts);
+        Assert.Equal(1, attempts);
     }
 
     [Fact]

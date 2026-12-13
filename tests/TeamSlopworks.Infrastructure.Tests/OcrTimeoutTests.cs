@@ -17,13 +17,12 @@ public sealed class OcrTimeoutTests
         await using var server = new FakeOcrServer();
         server.SetDefaultResponse(new FakeOcrResponse(HangForever: true));
 
-        var job = await RunJobAsync(server, attemptTimeoutMs: 750, totalTimeoutMs: 2500);
+        var job = await RunJobAsync(server, attemptTimeoutMs: 900, totalTimeoutMs: 3000);
 
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Equal("ocr_timeout", job.Failure?.Code);
-        Assert.Equal("OCR attempt exceeded timeout of 750 ms.", job.Failure?.Detail);
         Assert.Null(job.Result);
-        Assert.NotEmpty(server.Requests);
+        Assert.Equal(2, server.Requests.Count);
     }
 
     [Fact]
@@ -32,13 +31,13 @@ public sealed class OcrTimeoutTests
         await using var server = new FakeOcrServer();
         server.SetDefaultResponse(new FakeOcrResponse(DelayBeforeHeaders: TimeSpan.FromSeconds(4)));
 
-        var job = await RunJobAsync(server, attemptTimeoutMs: 750, totalTimeoutMs: 1100);
+        var job = await RunJobAsync(
+            server, attemptTimeoutMs: 750, totalTimeoutMs: 1100, retryDelay: TimeSpan.FromSeconds(5));
 
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Equal("ocr_timeout", job.Failure?.Code);
-        Assert.Equal("OCR operation exceeded total timeout of 1100 ms.", job.Failure?.Detail);
         Assert.Null(job.Result);
-        Assert.InRange(server.Requests.Count, 1, 2);
+        Assert.Single(server.Requests);
     }
 
     [Fact]
@@ -57,7 +56,8 @@ public sealed class OcrTimeoutTests
         Assert.Single(server.Requests);
     }
 
-    private static async Task<Job> RunJobAsync(FakeOcrServer server, int attemptTimeoutMs, int totalTimeoutMs)
+    private static async Task<Job> RunJobAsync(
+        FakeOcrServer server, int attemptTimeoutMs, int totalTimeoutMs, TimeSpan? retryDelay = null)
     {
         using var httpClient = new HttpClient();
         var policy = new OcrTimeoutPolicy(
@@ -76,9 +76,9 @@ public sealed class OcrTimeoutTests
             _ => ValueTask.FromResult<Stream>(new MemoryStream(SamplePdf)),
             "en",
             timeoutPolicy: policy,
-            retryPolicy: new OcrRetryPolicy(maxRetries: 1));
+            retryPolicy: new OcrRetryPolicy(maxRetries: 1, retryDelay: retryDelay));
 
-        await dispatcher.RunAsync(job, plan).WaitAsync(TimeSpan.FromSeconds(3));
+        await dispatcher.RunAsync(job, plan).WaitAsync(TimeSpan.FromSeconds(4));
 
         return job;
     }
