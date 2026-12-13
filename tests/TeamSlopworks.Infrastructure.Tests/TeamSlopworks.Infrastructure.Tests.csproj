@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\FakeOcr\FakeOcrServer.cs" Link="FakeOcrServer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TeamSlopworks.Infrastructure\TeamSlopworks.Infrastructure.csproj" />
   </ItemGroup>
 

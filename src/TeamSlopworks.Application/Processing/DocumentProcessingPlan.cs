@@ -9,19 +9,22 @@ public static class DocumentProcessingPlan
         Func<CancellationToken, ValueTask<Stream>> openPdf,
         string language,
         string ocrOperation = "ocr",
-        string statisticsOperation = "statistics")
+        string statisticsOperation = "statistics",
+        OcrTimeoutPolicy? timeoutPolicy = null,
+        OcrRetryPolicy? retryPolicy = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ocrOperation);
         ArgumentException.ThrowIfNullOrWhiteSpace(statisticsOperation);
         ArgumentNullException.ThrowIfNull(openPdf);
 
+        var timeout = timeoutPolicy ?? OcrTimeoutPolicy.Unlimited;
+        var retry = retryPolicy ?? OcrRetryPolicy.Default;
+
         return async (tools, cancellationToken) =>
         {
-            var recognized = await RecognizeAsync(tools, cancellationToken);
-            if (recognized is ToolResult<string>.Failure { Error.Code: "ocr_timeout" })
-            {
-                recognized = await RecognizeAsync(tools, cancellationToken);
-            }
+            var recognized = await timeout.ExecuteTotalAsync(
+                totalCt => retry.ExecuteAsync((_, attemptCt) => RecognizeAsync(tools, attemptCt), totalCt),
+                cancellationToken);
 
             if (recognized is ToolResult<string>.Failure ocrFailure)
             {
