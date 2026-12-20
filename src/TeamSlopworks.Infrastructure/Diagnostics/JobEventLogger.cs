@@ -9,7 +9,8 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
     public void LogJobCreated(Guid jobId, string correlationId, string language, string outcome)
     {
         logger.LogInformation(
-            "Job created event: job_id={JobId} correlation_id={CorrelationId} language={Language} outcome={Outcome}",
+            "Job creation: {operation} {job_id} {correlation_id} {language} {outcome}",
+            "job.create",
             jobId,
             LogRedactor.Sanitize(correlationId),
             LogRedactor.Sanitize(language),
@@ -19,39 +20,52 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
     public void LogJobFetched(Guid jobId, string correlationId, JobStatus status)
     {
         logger.LogInformation(
-            "Job fetched event: job_id={JobId} correlation_id={CorrelationId} status={Status}",
+            "Job read: {operation} {job_id} {correlation_id} {outcome}",
+            "job.get",
             jobId,
             LogRedactor.Sanitize(correlationId),
-            status);
+            status.ToString().ToLowerInvariant());
     }
 
     public void LogJobStarted(Guid jobId, string? creationCorrelationId, string language)
     {
+        var correlationId = LogRedactor.Sanitize(creationCorrelationId);
         logger.LogInformation(
-            "Job started event: job_id={JobId} creation_correlation_id={CreationCorrelationId} language={Language}",
+            "Job started: {operation} {job_id} {correlation_id} {creation_correlation_id} {language} {outcome}",
+            "job.start",
             jobId,
-            LogRedactor.Sanitize(creationCorrelationId),
-            LogRedactor.Sanitize(language));
+            correlationId,
+            correlationId,
+            LogRedactor.Sanitize(language),
+            "started");
     }
 
     public void LogJobCompleted(Guid jobId, string? creationCorrelationId, long wordCount, long characterCount)
     {
+        var correlationId = LogRedactor.Sanitize(creationCorrelationId);
         logger.LogInformation(
-            "Job completed event: job_id={JobId} creation_correlation_id={CreationCorrelationId} word_count={WordCount} character_count={CharacterCount}",
+            "Job completed: {operation} {job_id} {correlation_id} {creation_correlation_id} {outcome} {word_count} {character_count}",
+            "job.complete",
             jobId,
-            LogRedactor.Sanitize(creationCorrelationId),
+            correlationId,
+            correlationId,
+            "done",
             wordCount,
             characterCount);
     }
 
     public void LogJobFailed(Guid jobId, string? creationCorrelationId, string errorCode, string? detail)
     {
+        var correlationId = LogRedactor.Sanitize(creationCorrelationId);
         logger.LogWarning(
-            "Job failed event: job_id={JobId} creation_correlation_id={CreationCorrelationId} error_code={ErrorCode} detail={Detail}",
+            "Job failed: {operation} {job_id} {correlation_id} {creation_correlation_id} {outcome} {error_code} {error_detail}",
+            "job.fail",
             jobId,
-            LogRedactor.Sanitize(creationCorrelationId),
+            correlationId,
+            correlationId,
+            "failed",
             LogRedactor.Sanitize(errorCode),
-            LogRedactor.Sanitize(detail));
+            LogRedactor.IsSafeErrorDetail(detail) ? string.Empty : LogRedactor.Redacted);
     }
 
     public void LogExternalOcrAttempt(
@@ -61,23 +75,19 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
         string? errorCode = null,
         int? httpStatus = null)
     {
-        if (string.Equals(outcome, "succeeded", StringComparison.OrdinalIgnoreCase))
-        {
-            logger.LogInformation(
-                "External OCR attempt: job_id={JobId} correlation_id={CorrelationId} outcome={Outcome} http_status={HttpStatus}",
-                jobId,
-                LogRedactor.Sanitize(correlationId),
-                LogRedactor.Sanitize(outcome),
-                httpStatus);
-            return;
-        }
-
-        logger.LogWarning(
-            "External OCR attempt: job_id={JobId} correlation_id={CorrelationId} outcome={Outcome} error_code={ErrorCode} http_status={HttpStatus}",
+        var level = string.Equals(outcome, "succeeded", StringComparison.OrdinalIgnoreCase)
+            ? LogLevel.Information
+            : LogLevel.Warning;
+        var safeCorrelationId = LogRedactor.Sanitize(correlationId);
+        logger.Log(
+            level,
+            "External OCR attempt: {operation} {job_id} {correlation_id} {creation_correlation_id} {outcome} {error_code} {http_status}",
+            "ocr.recognize",
             jobId,
-            LogRedactor.Sanitize(correlationId),
+            safeCorrelationId,
+            safeCorrelationId,
             LogRedactor.Sanitize(outcome),
-            LogRedactor.Sanitize(errorCode),
+            errorCode is null ? null : LogRedactor.Sanitize(errorCode),
             httpStatus);
     }
 }
