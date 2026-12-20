@@ -8,6 +8,7 @@ public sealed class JobEntity
     public string FilePath { get; set; } = string.Empty;
     public string? IdempotencyKey { get; set; }
     public string RequestHash { get; set; } = string.Empty;
+    public string? CreationCorrelationId { get; set; }
     public string? ResultText { get; set; }
     public long? ResultWordCount { get; set; }
     public long? ResultCharacterCount { get; set; }

@@ -14,3 +14,7 @@ coverage/
 # .NET local tooling
 .dotnet/
 *.binlog
+
+# Local runtime state and env overrides
+.env
+data/

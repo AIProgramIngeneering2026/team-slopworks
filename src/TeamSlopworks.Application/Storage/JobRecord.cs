@@ -10,4 +10,5 @@ public sealed record JobRecord(
     string? IdempotencyKey,
     string RequestHash,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string? CreationCorrelationId = null);

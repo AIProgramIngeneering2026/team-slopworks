@@ -1,11 +1,11 @@
 using System.Globalization;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TeamSlopworks.Api.Errors;
 using TeamSlopworks.Api.Validation;
+using TeamSlopworks.Application.Diagnostics;
 using TeamSlopworks.Application.Storage;
 using TeamSlopworks.Domain;
+using TeamSlopworks.Infrastructure.Persistence;
 
 namespace TeamSlopworks.Api.Endpoints;
 
@@ -22,6 +22,8 @@ internal static class JobEndpoints
         ICreateJobRequestValidator validator,
         IJobRepository repository,
         IFileStorage fileStorage,
+        ICorrelationContext correlationContext,
+        IJobEventLogger jobEventLogger,
         IOptions<UploadOptions> options,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -34,6 +36,7 @@ internal static class JobEndpoints
 
         var request = validation.Value!;
         var jobId = Guid.NewGuid();
+        var correlationId = correlationContext.CorrelationId ?? context.TraceIdentifier;
         var logger = loggerFactory.CreateLogger(typeof(JobEndpoints).FullName!);
         string? filePath = null;
         CreateJobStorageResult outcome;
@@ -41,7 +44,13 @@ internal static class JobEndpoints
         {
             filePath = await fileStorage.SaveAsync(jobId, request.PdfBytes, cancellationToken);
             outcome = await repository.CreateOrGetIdempotentAsync(
-                jobId, request.IdempotencyKey, request.RequestHash, request.Language, filePath, cancellationToken);
+                jobId,
+                request.IdempotencyKey,
+                request.RequestHash,
+                request.Language,
+                filePath,
+                cancellationToken,
+                creationCorrelationId: correlationId);
         }
         catch (Exception exception)
         {
@@ -61,7 +70,7 @@ internal static class JobEndpoints
                 }
             }
 
-            if (!IsStorageUnavailable(exception))
+            if (!DatabaseAvailability.IsUnavailableException(exception))
             {
                 throw;
             }
@@ -88,6 +97,8 @@ internal static class JobEndpoints
         }
 
         var job = outcome.Job!;
+        var createOutcome = outcome.Status == CreateJobStorageStatus.Created ? "created" : "idempotent_replay";
+        jobEventLogger.LogJobCreated(job.Id, correlationId, job.Language, createOutcome);
         context.Response.Headers.Location = $"/jobs/{job.Id:D}";
         if (outcome.Status == CreateJobStorageStatus.Created)
         {
@@ -102,6 +113,8 @@ internal static class JobEndpoints
         string id,
         HttpContext context,
         IJobRepository repository,
+        ICorrelationContext correlationContext,
+        IJobEventLogger jobEventLogger,
         IOptions<UploadOptions> options,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -118,7 +131,7 @@ internal static class JobEndpoints
         {
             job = await repository.GetByIdAsync(jobId, cancellationToken);
         }
-        catch (Exception exception) when (IsStorageUnavailable(exception))
+        catch (Exception exception) when (DatabaseAvailability.IsUnavailableException(exception))
         {
             loggerFactory.CreateLogger(typeof(JobEndpoints).FullName!)
                 .LogWarning(exception, "Storage unavailable while reading job {JobId}.", jobId);
@@ -131,6 +144,8 @@ internal static class JobEndpoints
         }
 
         var state = job.Job.State;
+        var correlationId = correlationContext.CorrelationId ?? context.TraceIdentifier;
+        jobEventLogger.LogJobFetched(job.Id, correlationId, state.Status);
         if (state.Status is JobStatus.Created or JobStatus.Running)
         {
             SetRetryAfter(context, options.Value);
@@ -141,12 +156,4 @@ internal static class JobEndpoints
 
     private static void SetRetryAfter(HttpContext context, UploadOptions options) =>
         context.Response.Headers.RetryAfter = options.PollingIntervalSeconds.ToString(CultureInfo.InvariantCulture);
-
-    private static bool IsStorageUnavailable(Exception exception) => exception switch
-    {
-        IOException or UnauthorizedAccessException => true,
-        SqliteException { SqliteErrorCode: 5 or 6 or 8 or 10 or 13 or 14 } => true,
-        DbUpdateException { InnerException: SqliteException sqlite } => IsStorageUnavailable(sqlite),
-        _ => false
-    };
 }

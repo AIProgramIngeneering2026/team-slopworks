@@ -8,7 +8,8 @@ public interface IJobRepository
         string requestHash,
         string language,
         string filePath,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? creationCorrelationId = null);
 
     Task<JobRecord?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 

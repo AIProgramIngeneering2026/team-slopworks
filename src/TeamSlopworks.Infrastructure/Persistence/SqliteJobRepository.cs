@@ -16,7 +16,8 @@ public sealed class SqliteJobRepository(AppDbContext dbContext) : IJobRepository
         string requestHash,
         string language,
         string filePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? creationCorrelationId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(requestHash);
@@ -49,6 +50,7 @@ public sealed class SqliteJobRepository(AppDbContext dbContext) : IJobRepository
                 FilePath = filePath,
                 IdempotencyKey = idempotencyKey,
                 RequestHash = requestHash,
+                CreationCorrelationId = creationCorrelationId,
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now
             };
@@ -179,7 +181,8 @@ public sealed class SqliteJobRepository(AppDbContext dbContext) : IJobRepository
                 candidate.IdempotencyKey,
                 candidate.RequestHash,
                 candidate.CreatedAtUtc,
-                now);
+                now,
+                candidate.CreationCorrelationId);
         }
         catch
         {
@@ -393,7 +396,8 @@ public sealed class SqliteJobRepository(AppDbContext dbContext) : IJobRepository
             entity.IdempotencyKey,
             entity.RequestHash,
             entity.CreatedAtUtc,
-            entity.UpdatedAtUtc);
+            entity.UpdatedAtUtc,
+            entity.CreationCorrelationId);
     }
 
     private static JobState CreateFailedState(JobEntity entity)

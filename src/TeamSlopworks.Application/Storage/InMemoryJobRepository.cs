@@ -16,7 +16,8 @@ public sealed class InMemoryJobRepository : IJobRepository
         string requestHash,
         string language,
         string filePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? creationCorrelationId = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
@@ -48,7 +49,8 @@ public sealed class InMemoryJobRepository : IJobRepository
                 idempotencyKey,
                 requestHash,
                 now,
-                now);
+                now,
+                creationCorrelationId);
 
             _jobs[newJobId] = stored;
             _idempotencyRecords[idempotencyKey] = new IdempotencyEntry(idempotencyKey, requestHash, newJobId, now);
@@ -186,7 +188,8 @@ public sealed class InMemoryJobRepository : IJobRepository
             stored.IdempotencyKey,
             stored.RequestHash,
             stored.CreatedAtUtc,
-            stored.UpdatedAtUtc);
+            stored.UpdatedAtUtc,
+            stored.CreationCorrelationId);
 
     private sealed class StoredJob(
         Guid id,
@@ -196,7 +199,8 @@ public sealed class InMemoryJobRepository : IJobRepository
         string? idempotencyKey,
         string requestHash,
         DateTimeOffset createdAtUtc,
-        DateTimeOffset updatedAtUtc)
+        DateTimeOffset updatedAtUtc,
+        string? creationCorrelationId)
     {
         public Guid Id { get; } = id;
         public JobState State { get; set; } = state;
@@ -206,6 +210,7 @@ public sealed class InMemoryJobRepository : IJobRepository
         public string RequestHash { get; } = requestHash;
         public DateTimeOffset CreatedAtUtc { get; } = createdAtUtc;
         public DateTimeOffset UpdatedAtUtc { get; set; } = updatedAtUtc;
+        public string? CreationCorrelationId { get; } = creationCorrelationId;
     }
 
     private sealed record IdempotencyEntry(
