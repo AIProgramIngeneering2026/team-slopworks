@@ -10,6 +10,7 @@ public sealed class CorrelationContext : ICorrelationContext
 
     public Guid? JobId => _current.Value?.JobId;
 
+    // A null correlation ID clears it (for legacy jobs); a null job ID inherits it.
     public IDisposable BeginScope(string? correlationId, Guid? jobId = null)
     {
         var previous = _current.Value;
