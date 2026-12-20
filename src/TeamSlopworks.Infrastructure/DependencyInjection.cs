@@ -4,9 +4,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using TeamSlopworks.Application.Diagnostics;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Storage;
 using TeamSlopworks.Application.Tools;
+using TeamSlopworks.Infrastructure.Diagnostics;
 using TeamSlopworks.Infrastructure.Files;
 using TeamSlopworks.Infrastructure.Persistence;
 using TeamSlopworks.Infrastructure.Processing;
@@ -32,11 +34,22 @@ public static class DependencyInjection
             ? new StorageOptions().ConnectionString
             : storageOptions.ConnectionString;
 
-        EnsureSqliteDirectoryExists(connectionString);
+        if (IsPostgresProvider(storageOptions.Provider, connectionString))
+        {
+            services.AddDbContext<PostgresAppDbContext>(options => options.UseNpgsql(connectionString));
+            services.AddScoped<AppDbContext>(sp => sp.GetRequiredService<PostgresAppDbContext>());
+        }
+        else
+        {
+            EnsureSqliteDirectoryExists(connectionString);
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+        }
 
-        services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
         services.AddScoped<IJobRepository, SqliteJobRepository>();
         services.AddSingleton<IFileStorage, LocalFileStorage>();
+        services.TryAddSingleton<ICorrelationContext, CorrelationContext>();
+        services.TryAddSingleton<IJobEventLogger, JobEventLogger>();
+        services.TryAddScoped<IDatabaseReadinessProbe, DatabaseReadinessProbe>();
 
         return services;
     }
@@ -103,6 +116,20 @@ public static class DependencyInjection
         await using var scope = services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await dbContext.Database.MigrateAsync(cancellationToken);
+    }
+
+    private static bool IsPostgresProvider(string? provider, string connectionString)
+    {
+        if (!string.IsNullOrWhiteSpace(provider) &&
+            (string.Equals(provider, "Postgres", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(provider, "PostgreSQL", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(provider, "Npgsql", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return connectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase) ||
+               connectionString.StartsWith("postgres", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)

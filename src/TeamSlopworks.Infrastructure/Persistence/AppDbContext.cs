@@ -5,8 +5,15 @@ using TeamSlopworks.Infrastructure.Persistence.Entities;
 
 namespace TeamSlopworks.Infrastructure.Persistence;
 
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+public class AppDbContext : DbContext
 {
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
+    {
+    }
+
+    protected AppDbContext(DbContextOptions options) : base(options)
+    {
+    }
     private static readonly ValueConverter<DateTimeOffset, string> UtcDateTimeOffsetConverter = new(
         value => value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture),
         value => DateTimeOffset.Parse(
@@ -32,6 +39,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(e => e.FilePath).IsRequired().HasMaxLength(512);
             entity.Property(e => e.IdempotencyKey).HasMaxLength(256);
             entity.Property(e => e.RequestHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.CreationCorrelationId).HasMaxLength(128);
             entity.Property(e => e.FailureCode).HasMaxLength(64);
             entity.Property(e => e.FailureDetail).HasMaxLength(1024);
             entity.Property(e => e.FailureToolCode).HasMaxLength(64);

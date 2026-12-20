@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using TeamSlopworks.Application.Diagnostics;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Storage;
+using TeamSlopworks.Domain;
 
 namespace TeamSlopworks.Infrastructure.Processing;
 
@@ -18,7 +20,9 @@ public sealed class JobProcessingWorker(
     IOptions<WorkerOptions> options,
     ILogger<JobProcessingWorker> logger,
     OcrTimeoutPolicy? timeoutPolicy = null,
-    OcrRetryPolicy? retryPolicy = null) : BackgroundService
+    OcrRetryPolicy? retryPolicy = null,
+    ICorrelationContext? correlationContext = null,
+    IJobEventLogger? jobEventLogger = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -69,6 +73,9 @@ public sealed class JobProcessingWorker(
 
                 try
                 {
+                    using var correlationScope = correlationContext?.BeginScope(record.CreationCorrelationId, record.Id);
+                    jobEventLogger?.LogJobStarted(record.Id, record.CreationCorrelationId, record.Language);
+
                     var plan = DocumentProcessingPlan.Create(
                         cancellationToken => fileStorage.OpenReadAsync(record.FilePath, cancellationToken),
                         record.Language,
@@ -76,6 +83,24 @@ public sealed class JobProcessingWorker(
                         retryPolicy: retryPolicy);
                     await dispatcher.RunAsync(record.Job, plan, stoppingToken);
                     await repository.SaveJobOutcomeAsync(record, stoppingToken);
+
+                    var state = record.Job.State;
+                    if (state.Status == JobStatus.Done && state.Result is not null)
+                    {
+                        jobEventLogger?.LogJobCompleted(
+                            record.Id,
+                            record.CreationCorrelationId,
+                            state.Result.WordCount,
+                            state.Result.CharacterCount);
+                    }
+                    else if (state.Status == JobStatus.Failed)
+                    {
+                        jobEventLogger?.LogJobFailed(
+                            record.Id,
+                            record.CreationCorrelationId,
+                            state.Failure?.Code ?? "processing_failed",
+                            state.Failure?.Detail ?? state.ErrorReason);
+                    }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

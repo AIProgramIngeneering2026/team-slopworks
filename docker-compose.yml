@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-slopworks}
+      POSTGRES_USER: ${POSTGRES_USER:-slopworks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-slopworks_local_dev}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-slopworks} -d ${POSTGRES_DB:-slopworks}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  fake-ocr:
+    image: python:3.12-alpine
+    command: ["python", "/app/server.py"]
+    environment:
+      FAKE_OCR_MODE: ${FAKE_OCR_MODE:-ok}
+      FAKE_OCR_DELAY_SEC: ${FAKE_OCR_DELAY_SEC:-2}
+    volumes:
+      - ./tools/fake-ocr/server.py:/app/server.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/health').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fake-ocr:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Storage__Provider: Postgres
+      Storage__ConnectionString: Host=postgres;Port=5432;Database=${POSTGRES_DB:-slopworks};Username=${POSTGRES_USER:-slopworks};Password=${POSTGRES_PASSWORD:-slopworks_local_dev}
+      Storage__FilesDirectory: /app/data/files
+      Ocr__BaseUrl: http://fake-ocr:8089
+    volumes:
+      - api_files:/app/data/files
+
+volumes:
+  postgres_data:
+  api_files:

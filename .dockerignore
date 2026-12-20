@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+TestResults/
+coverage/
+.git/
+data/
+.env
+.vs/
+.idea/
+p*-prompts/
+prompt-rules.md

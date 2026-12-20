@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using Microsoft.Extensions.Options;
+using TeamSlopworks.Application.Diagnostics;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Tools;
 
@@ -10,17 +11,22 @@ public sealed class HttpOcrAdapter : IOcrAdapter
     private const string RecognizeRelativePath = "v1/ocr/recognize";
     private const string LanguageHeaderName = "X-Ocr-Language";
     private const string ContractVersionHeaderName = "X-Ocr-Contract-Version";
+    private const string CorrelationIdHeaderName = "X-Correlation-Id";
 
     private readonly HttpClient _httpClient;
     private readonly IOcrResponseValidator _validator;
     private readonly OcrTimeoutPolicy _timeoutPolicy;
+    private readonly ICorrelationContext? _correlationContext;
+    private readonly IJobEventLogger? _jobEventLogger;
     private readonly Uri _endpoint;
 
     public HttpOcrAdapter(
         HttpClient httpClient,
         IOptions<OcrOptions> options,
         IOcrResponseValidator validator,
-        OcrTimeoutPolicy timeoutPolicy)
+        OcrTimeoutPolicy timeoutPolicy,
+        ICorrelationContext? correlationContext = null,
+        IJobEventLogger? jobEventLogger = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -44,6 +50,8 @@ public sealed class HttpOcrAdapter : IOcrAdapter
         _httpClient.Timeout = Timeout.InfiniteTimeSpan;
         _validator = validator;
         _timeoutPolicy = timeoutPolicy;
+        _correlationContext = correlationContext;
+        _jobEventLogger = jobEventLogger;
         _endpoint = new Uri(baseUri, RecognizeRelativePath);
     }
 
@@ -70,6 +78,13 @@ public sealed class HttpOcrAdapter : IOcrAdapter
                 request.Content = content;
                 request.Headers.TryAddWithoutValidation(LanguageHeaderName, language);
 
+                var correlationId = _correlationContext?.CorrelationId;
+                var jobId = _correlationContext?.JobId;
+                if (!string.IsNullOrWhiteSpace(correlationId))
+                {
+                    request.Headers.TryAddWithoutValidation(CorrelationIdHeaderName, correlationId);
+                }
+
                 try
                 {
                     using var response = await _httpClient.SendAsync(
@@ -88,11 +103,44 @@ public sealed class HttpOcrAdapter : IOcrAdapter
                         contractVersion,
                         body);
 
-                    return _validator.ValidateAndParse(httpResponse, language);
+                    var parsed = _validator.ValidateAndParse(httpResponse, language);
+                    if (parsed is ToolResult<string>.Success)
+                    {
+                        _jobEventLogger?.LogExternalOcrAttempt(
+                            jobId,
+                            correlationId,
+                            "succeeded",
+                            httpStatus: (int)response.StatusCode);
+                    }
+                    else if (parsed is ToolResult<string>.Failure failure)
+                    {
+                        _jobEventLogger?.LogExternalOcrAttempt(
+                            jobId,
+                            correlationId,
+                            "failed",
+                            errorCode: failure.Error.Code,
+                            httpStatus: (int)response.StatusCode);
+                    }
+
+                    return parsed;
                 }
                 catch (HttpRequestException)
                 {
+                    _jobEventLogger?.LogExternalOcrAttempt(
+                        jobId,
+                        correlationId,
+                        "failed",
+                        errorCode: "ocr_unavailable");
                     return Failure("ocr_unavailable", "OCR service is unavailable.");
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    _jobEventLogger?.LogExternalOcrAttempt(
+                        jobId,
+                        correlationId,
+                        "failed",
+                        errorCode: "ocr_timeout");
+                    throw;
                 }
             },
             cancellationToken);

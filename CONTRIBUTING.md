@@ -28,10 +28,10 @@
 
 | Автор PR | Ревьювер |
 | --- | --- |
-| @txssu | @Kexogg |
-| @Kexogg | @var1etas |
+| @txssu | @var1etas |
 | @var1etas | @VladaAlmazova |
-| @VladaAlmazova | @txssu |
+| @VladaAlmazova | @Kexogg |
+| @Kexogg | @txssu |
 
 Правила:
 

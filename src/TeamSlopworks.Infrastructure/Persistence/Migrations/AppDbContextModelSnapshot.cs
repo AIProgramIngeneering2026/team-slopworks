@@ -15,7 +15,7 @@ namespace TeamSlopworks.Infrastructure.Persistence.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.IdempotencyRecordEntity", b =>
                 {
@@ -50,6 +50,10 @@ namespace TeamSlopworks.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("CreatedAtUtc")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationCorrelationId")
+                        .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("FailureCode")
