@@ -29,6 +29,7 @@ app.UseApiErrorHandling();
 await app.Services.ApplyDatabaseMigrationsAsync();
 app.MapHealthEndpoints();
 app.MapJobEndpoints();
+app.MapJobAnalysisEndpoints();
 
 app.Run();
 

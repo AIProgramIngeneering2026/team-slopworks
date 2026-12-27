@@ -15,4 +15,22 @@ public interface IJobEventLogger
         string outcome,
         string? errorCode = null,
         int? httpStatus = null);
+    void LogJobAnalysis(
+        Guid jobId,
+        Guid? suggestionId,
+        string correlationId,
+        string outcome,
+        string? errorCode = null,
+        string? reason = null)
+    {
+    }
+    void LogOperatorDecision(
+        Guid jobId,
+        Guid suggestionId,
+        string correlationId,
+        string choice,
+        string outcome,
+        string? errorCode = null)
+    {
+    }
 }

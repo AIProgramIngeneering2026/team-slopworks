@@ -17,6 +17,11 @@ public sealed class OpenApiContractTests
         "payload_too_large",
         "idempotency_conflict",
         "job_not_found",
+        "job_not_completed",
+        "suggestion_not_found",
+        "decision_conflict",
+        "agent_timeout",
+        "agent_invalid_response",
         "internal_error",
         "service_unavailable",
         "ocr_timeout",
@@ -37,10 +42,16 @@ public sealed class OpenApiContractTests
     {
         var contract = File.ReadAllText(FindOpenApiPath());
 
+        Assert.Contains("version: 0.2.0", contract);
         Assert.Contains("/jobs:", contract);
         Assert.Contains("/jobs/{id}:", contract);
+        Assert.Contains("/jobs/{id}/analysis:", contract);
+        Assert.Contains("/jobs/{id}/suggestions/{suggestionId}/decision:", contract);
         Assert.Contains("operationId: createJob", contract);
         Assert.Contains("operationId: getJob", contract);
+        Assert.Contains("operationId: requestJobAnalysis", contract);
+        Assert.Contains("operationId: getJobAnalysis", contract);
+        Assert.Contains("operationId: submitOperatorDecision", contract);
 
         foreach (var code in ErrorCodes)
         {
@@ -78,6 +89,19 @@ public sealed class OpenApiContractTests
             }
 
             Assert.Equal("invalid_request", problem.RootElement.GetProperty("code").GetString());
+
+            using var invalidAnalysisId = await client.PostAsync("/jobs/not-a-uuid/analysis", content: null);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidAnalysisId.StatusCode);
+
+            using var notCompleted = await client.PostAsync($"{created.Headers.Location}/analysis", content: null);
+            Assert.Equal(HttpStatusCode.Conflict, notCompleted.StatusCode);
+            using var notCompletedBody = JsonDocument.Parse(await notCompleted.Content.ReadAsStringAsync());
+            Assert.Equal("job_not_completed", notCompletedBody.RootElement.GetProperty("code").GetString());
+
+            using var missingAnalysis = await client.GetAsync($"{created.Headers.Location}/analysis");
+            Assert.Equal(HttpStatusCode.NotFound, missingAnalysis.StatusCode);
+            using var missingAnalysisBody = JsonDocument.Parse(await missingAnalysis.Content.ReadAsStringAsync());
+            Assert.Equal("suggestion_not_found", missingAnalysisBody.RootElement.GetProperty("code").GetString());
         }
         finally
         {

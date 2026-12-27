@@ -261,3 +261,130 @@ flowchart TD
 2. При успешном распознавании Dispatcher передаёт полученный текст в Statistics Tool.
 3. После успешного завершения обоих этапов Dispatcher сохраняет текст и статистику и завершает Job со статусом `done`.
 4. Если один из этапов завершается критической ошибкой, Dispatcher прекращает конвейер и обрабатывает её согласно правилам жизненного цикла Job.
+
+## 8. Job Advisor Tool (`job_advisor`)
+
+### Назначение и реестр инструментов
+
+В версии `0.2.0` реестр `IToolRegistry` дополняется третьим инструментом — `job_advisor`, который анализирует метаданные завершённого `Job` (`done` или `failed`) и возвращает рекомендацию для дежурного оператора. Инструмент вызывается только по явному запросу анализа (`POST /jobs/{id}/analysis`) и никогда не запускается при обычном чтении `GET /jobs/{id}`.
+
+Актуальная таблица зарегистрированных инструментов:
+
+| Инструмент | `ITool.Name` |
+|---|---|
+| OCR Tool | `ocr` |
+| Statistics Tool | `statistics` |
+| Job Advisor Tool | `job_advisor` |
+
+Контракт инструмента:
+
+```csharp
+ITool<JobAnalysisToolInput, string>
+```
+
+Инструмент возвращает сырую JSON-строку (`string`), которая обязательно проходит независимую проверку в `SuggestionResponseValidator` до сохранения в БД.
+
+### Входные данные (`JobAnalysisToolInput`, allowlist)
+
+```csharp
+public sealed record JobAnalysisToolInput(
+    Guid JobId,
+    int AttemptNumber,
+    string Status,
+    string Language,
+    long? WordCount,
+    long? CharacterCount,
+    string? ErrorCode);
+```
+
+| Поле входа (JSON / `evidence.field`) | Обязательность | Описание |
+|---|---|---|
+| `job_id` | Всегда | UUID задания в формате `D`. |
+| `attempt_number` | Всегда | Номер попытки (`1`). |
+| `status` | Всегда | Конечный статус: `done` или `failed`. |
+| `language` | Всегда | Язык распознавания: `ru` или `en`. |
+| `word_count` | Только при `done` | Число слов в распознанном тексте. |
+| `character_count` | Только при `done` | Число символов в распознанном тексте. |
+| `error_code` | Только при `failed` | Стабильный код ошибки из `JobFailure.Code`. |
+
+**Запрещённые поля (никогда не передаются в `job_advisor`):**
+
+- `ResultText` (распознанный текст PDF-документа);
+- `FilePath` (путь к загруженному PDF на диске);
+- `IdempotencyKey` и `RequestHash`;
+- `FailureDetail` (произвольный текст сбоя);
+- заголовки `Authorization`, токены, API-ключи и строки подключения к БД.
+
+### Выходные данные (JSON-предложение)
+
+Инструмент возвращает JSON-объект строго из четырёх полей: `action`, `reason`, `evidence`, `confidence`.
+
+**Пример корректного ответа для `failed` (`ocr_timeout`):**
+
+Вход:
+```json
+{
+  "job_id": "8c7d8397-47fa-4f09-9c86-32b46f9d8072",
+  "attempt_number": 1,
+  "status": "failed",
+  "language": "ru",
+  "error_code": "ocr_timeout"
+}
+```
+
+Ответ:
+```json
+{
+  "action": "check_ocr_provider",
+  "reason": "Внешний OCR не ответил за две попытки. Перед повторной отправкой документа сверьте статус и журнал OCR-провайдера.",
+  "evidence": [
+    {"field": "status", "value": "failed"},
+    {"field": "error_code", "value": "ocr_timeout"}
+  ],
+  "confidence": 0.85
+}
+```
+
+**Пример корректного ответа для `done` (`word_count > 0`):**
+
+Вход:
+```json
+{
+  "job_id": "9f1a4b20-1c82-4e7a-9b30-7a1d5e2f4c11",
+  "attempt_number": 1,
+  "status": "done",
+  "language": "ru",
+  "word_count": 42,
+  "character_count": 280
+}
+```
+
+Ответ:
+```json
+{
+  "action": "accept_result",
+  "reason": "Распознавание завершилось успешно, извлечён непустой текст (42 слов).",
+  "evidence": [
+    {"field": "status", "value": "done"},
+    {"field": "word_count", "value": "42"}
+  ],
+  "confidence": 0.9
+}
+```
+
+### Правила валидации и границы безопасности
+
+- **Закрытый перечень `action`:** допустимы только `accept_result`, `manual_quality_check`, `check_ocr_provider`, `request_better_pdf`, `escalate_pipeline_error`. Любое иное действие отклоняется.
+- **`reason`:** обязательная непустая строка (не состоящая из пробелов).
+- **`evidence`:** обязательный непустой массив объектов строго вида `{"field": "<имя>", "value": "<значение>"}`. Каждая пара `(field, value)` должна точно совпадать с соответствующим полем переданного `JobAnalysisToolInput.ToAllowedFacts()`. Выдуманные поля или искажённые значения отклоняются.
+- **`confidence`:** конечное число в диапазоне `[0.0, 1.0]` включительно (`NaN`, `Infinity`, `< 0`, `> 1` отклоняются). Даже при `confidence = 1.0` предложение сохраняется без решения оператора.
+- **Запрет подмены решения и статуса `Job`:** любые лишние свойства в корневом JSON или элементах `evidence` — включая `decision`, `operator_decision`, `auto_approve`, `approved`, `status`, `job_status` — приводят к немедленному отклонению ответа. Решение оператора и его комментарий всегда хранятся отдельно в таблице `OperatorDecisions`.
+
+### Ошибки `job_advisor`
+
+| Код `ToolError.Code` | HTTP-статус API | Значение |
+|---|---|---|
+| `agent_timeout` | `504` | Агент анализа не ответил в пределах допустимого времени. Предложение не сохраняется. |
+| `agent_invalid_response` | `502` | Агент вернул ошибку, невалидный JSON, запрещённое действие/поле, выдуманный факт или `confidence` вне `[0, 1]`. Предложение не сохраняется. |
+
+После устранения сбоя или таймаута оператор может запросить анализ повторно; исходный статус, результат и ошибка `Job` остаются неизменными.
