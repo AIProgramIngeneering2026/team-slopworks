@@ -119,6 +119,82 @@ dotnet run --project src/TeamSlopworks.Api
 задания, созданные через `POST /jobs`. Воркер можно отключить настройкой
 `Worker__Enabled=false` (например, в тестах, которые проверяют состояние `created`).
 
+## Анализ завершённого Job с mock-агентом и решение оператора (P8)
+
+Для запроса анализа (`POST /jobs/{id}/analysis`) не нужны внешний LLM или ключи: используется
+встроенный mock-агент `job_advisor` (`DefaultMockJobAdvisorResponder`), который получает
+только безопасный allowlist метаданных Job и возвращает одну рекомендацию на попытку.
+Агент никогда не выполняет решение за оператора: предложение сохраняется со статусом
+`awaiting_decision`, а решение фиксируется отдельным запросом с обязательным комментарием.
+
+### Запуск из чистого клона
+
+Через Docker Compose (PostgreSQL + встроенный `fake-ocr` + API на порту `8080`):
+
+```bash
+docker compose up -d --build
+# остановка:
+docker compose down
+# остановка с удалением данных БД и файлов:
+docker compose down -v
+```
+
+Или локально без Docker (SQLite и встроенный OCR-адаптер по умолчанию):
+
+```bash
+dotnet run --project src/TeamSlopworks.Api
+```
+
+### Пошаговая демонстрация через `curl`
+
+1. Загрузка тестового PDF и ожидание завершения обработки:
+
+```bash
+curl -i -X POST http://localhost:8080/jobs \
+  -F "file=@sample.pdf;type=application/pdf" \
+  -F 'parameters={"language":"ru"}'
+# 202 Accepted, заголовок Location: /jobs/<job-id>
+
+export JOB_ID=<job-id>
+curl -fsS http://localhost:8080/jobs/$JOB_ID
+# дождитесь "status": "done" (или "failed" — анализ доступен и для завершённого с ошибкой Job)
+```
+
+2. Запрос анализа завершённого Job (вызов `job_advisor`, создание предложения):
+
+```bash
+curl -i -X POST http://localhost:8080/jobs/$JOB_ID/analysis
+# 201 Created: suggestionId, status: "awaiting_decision", suggestion: {action, reason, evidence, confidence}, decision: null
+export SUGGESTION_ID=<suggestionId из ответа>
+```
+
+3. Решение оператора (`choice`: `accept` или `reject`, обязательный `comment`):
+
+```bash
+curl -i -X POST http://localhost:8080/jobs/$JOB_ID/suggestions/$SUGGESTION_ID/decision \
+  -H 'Content-Type: application/json' \
+  -d '{"choice":"accept","comment":"Проверено дежурным"}'
+# 200 OK, status: "decided", decision: {choice, comment, decidedAtUtc, ...}
+```
+
+4. Повторное чтение анализа: видны и совет агента, и решение оператора с серверным временем `decidedAtUtc`:
+
+```bash
+curl -fsS http://localhost:8080/jobs/$JOB_ID/analysis
+```
+
+Регрессионный прогон всех тестов и проверка покрытия после изменений:
+
+```bash
+dotnet test TeamSlopworks.slnx
+rm -rf TestResults
+dotnet test TeamSlopworks.slnx --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory TestResults
+python3 scripts/check-coverage.py --results-dir TestResults --min-total 80 --min-core 85
+```
+
+Подробные безопасные фрагменты журнала анализа и решения см. в
+[`docs/p8-logging-and-demo.md`](docs/p8-logging-and-demo.md).
+
 ## Настройки
 
 Настройки задаются в `appsettings.json` или переменными окружения с двойным
