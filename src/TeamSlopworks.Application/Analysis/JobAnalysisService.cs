@@ -14,6 +14,9 @@ public sealed class JobAnalysisService(
 {
     public const int MaxCommentLength = 1000;
 
+    private static readonly Lock AnalysisGatesLock = new();
+    private static readonly Dictionary<Guid, AnalysisGate> AnalysisGates = [];
+
     private readonly IJobRepository _jobRepository =
         jobRepository ?? throw new ArgumentNullException(nameof(jobRepository));
     private readonly IJobSuggestionRepository _suggestionRepository =
@@ -25,6 +28,48 @@ public sealed class JobAnalysisService(
     private readonly IJobEventLogger? _jobEventLogger = jobEventLogger;
 
     public async Task<RequestAnalysisResult> RequestAnalysisAsync(
+        Guid jobId,
+        string correlationId,
+        CancellationToken ct)
+    {
+        AnalysisGate gate;
+        lock (AnalysisGatesLock)
+        {
+            if (!AnalysisGates.TryGetValue(jobId, out gate!))
+            {
+                gate = new AnalysisGate();
+                AnalysisGates.Add(jobId, gate);
+            }
+
+            gate.Users++;
+        }
+
+        try
+        {
+            await gate.Semaphore.WaitAsync(ct);
+            try
+            {
+                return await AnalyzeAsync(jobId, correlationId, ct);
+            }
+            finally
+            {
+                gate.Semaphore.Release();
+            }
+        }
+        finally
+        {
+            lock (AnalysisGatesLock)
+            {
+                if (--gate.Users == 0)
+                {
+                    AnalysisGates.Remove(jobId);
+                    gate.Semaphore.Dispose();
+                }
+            }
+        }
+    }
+
+    private async Task<RequestAnalysisResult> AnalyzeAsync(
         Guid jobId,
         string correlationId,
         CancellationToken ct)
@@ -73,9 +118,9 @@ public sealed class JobAnalysisService(
                     jobId,
                     null,
                     correlationId,
-                    "failed",
+                    "rejected",
                     "agent_timeout",
-                    failure.Error.Code);
+                    "tool_timeout");
                 return new RequestAnalysisResult(
                     RequestAnalysisStatus.AgentTimeout,
                     FailureReason: failure.Error.Code);
@@ -85,12 +130,12 @@ public sealed class JobAnalysisService(
                 jobId,
                 null,
                 correlationId,
-                "failed",
+                "rejected",
                 "agent_invalid_response",
-                failure.Error.Code);
+                "tool_failure");
             return new RequestAnalysisResult(
                 RequestAnalysisStatus.AgentInvalidResponse,
-                FailureReason: failure.Error.Code);
+                FailureReason: "tool_failure");
         }
 
         var rawJson = ((ToolResult<string>.Success)toolResult).Value;
@@ -101,9 +146,9 @@ public sealed class JobAnalysisService(
                 jobId,
                 null,
                 correlationId,
-                "validation_failed",
+                "rejected",
                 "agent_invalid_response",
-                validation.FailureReason);
+                "schema_validation_failed");
             return new RequestAnalysisResult(
                 RequestAnalysisStatus.AgentInvalidResponse,
                 FailureReason: validation.FailureReason);
@@ -173,7 +218,7 @@ public sealed class JobAnalysisService(
         }
 
         var trimmedComment = comment?.Trim() ?? string.Empty;
-        if (trimmedComment.Length == 0 || trimmedComment.Length > MaxCommentLength)
+        if (trimmedComment.Length == 0 || trimmedComment.Length > MaxCommentLength || trimmedComment.Contains('\0'))
         {
             _jobEventLogger?.LogOperatorDecision(
                 jobId,
@@ -185,7 +230,7 @@ public sealed class JobAnalysisService(
             return new SubmitDecisionResult(
                 SubmitDecisionStatus.InvalidParameters,
                 ValidationField: "comment",
-                ValidationMessage: $"Комментарий оператора обязателен и должен содержать от 1 до {MaxCommentLength} символов.");
+                ValidationMessage: $"Комментарий оператора должен содержать от 1 до {MaxCommentLength} символов без нулевых символов.");
         }
 
         var job = await _jobRepository.GetByIdAsync(jobId, ct);
@@ -236,5 +281,11 @@ public sealed class JobAnalysisService(
                     "suggestion_not_found");
                 return new SubmitDecisionResult(SubmitDecisionStatus.SuggestionNotFound);
         }
+    }
+
+    private sealed class AnalysisGate
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int Users;
     }
 }

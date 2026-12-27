@@ -60,7 +60,7 @@ public sealed class DefaultMockJobAdvisorResponder : IJobAdvisorResponder
             "unreadable_document" => (
                 SuggestionActions.RequestBetterPdf,
                 "OCR отклонил повреждённый или зашифрованный PDF. Запросите корректный файл у отправителя.",
-                0.9),
+                0.95),
             _ => (
                 SuggestionActions.EscalatePipelineError,
                 "Обнаружен сбой конвейера или некорректный ответ OCR. Передайте инцидент команде сопровождения.",

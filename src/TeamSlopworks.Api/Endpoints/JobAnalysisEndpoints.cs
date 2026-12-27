@@ -75,7 +75,7 @@ internal static class JobAnalysisEndpoints
         return result.Status switch
         {
             RequestAnalysisStatus.Created when result.Record is not null =>
-                Results.Json(ToResponse(result.Record), statusCode: StatusCodes.Status201Created),
+                Results.Created($"/jobs/{jobId:D}/analysis", ToResponse(result.Record)),
             RequestAnalysisStatus.Existing when result.Record is not null =>
                 Results.Json(ToResponse(result.Record), statusCode: StatusCodes.Status200OK),
             RequestAnalysisStatus.JobNotFound =>
@@ -155,7 +155,22 @@ internal static class JobAnalysisEndpoints
                 "Ожидается корректный UUID.");
         }
 
-        var (parseError, choice, comment) = await ParseDecisionRequestAsync(context.Request, instance, cancellationToken);
+        IResult? parseError;
+        string choice;
+        string comment;
+        try
+        {
+            (parseError, choice, comment) = await ParseDecisionRequestAsync(context.Request, instance, cancellationToken);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return ApiProblemResults.BadRequest(
+                instance,
+                "Не удалось разобрать тело запроса решения оператора.",
+                "body",
+                "Ожидается корректный JSON-объект.");
+        }
+
         if (parseError is not null)
         {
             return parseError;
@@ -204,22 +219,7 @@ internal static class JobAnalysisEndpoints
         string instance,
         CancellationToken cancellationToken)
     {
-        JsonDocument document;
-        try
-        {
-            document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-        }
-        catch (JsonException)
-        {
-            return (
-                ApiProblemResults.BadRequest(
-                    instance,
-                    "Не удалось разобрать тело запроса решения оператора.",
-                    "body",
-                    "Ожидается корректный JSON-объект."),
-                string.Empty,
-                string.Empty);
-        }
+        var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
 
         using (document)
         {
@@ -236,17 +236,17 @@ internal static class JobAnalysisEndpoints
                     string.Empty);
             }
 
+            var seenProperties = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in root.EnumerateObject())
             {
-                if (!string.Equals(property.Name, "choice", StringComparison.Ordinal) &&
-                    !string.Equals(property.Name, "comment", StringComparison.Ordinal))
+                if (property.Name is not ("choice" or "comment") || !seenProperties.Add(property.Name))
                 {
                     return (
                         ApiProblemResults.InvalidParameters(
                             instance,
-                            "Передано неизвестное поле в запросе решения оператора.",
+                            "Передано неизвестное или повторяющееся поле в запросе решения оператора.",
                             "body",
-                            $"Недопустимое поле '{property.Name}'. Допустимы только choice и comment."),
+                            "Поля choice и comment должны быть указаны ровно по одному разу."),
                         string.Empty,
                         string.Empty);
                 }
