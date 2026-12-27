@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: Конвейер обработки документов
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    Контракт P2, issue #13. Job - задание на обработку одного PDF:
-    OCR, затем подсчёт слов и символов. Выполнение фоновое.
+    Контракт P2, issue #13, расширенный в P8 (версия 0.2.0) сценарием анализа
+    завершённого Job и фиксации решения оператора. Job - задание на обработку
+    одного PDF: OCR, затем подсчёт слов и символов. Выполнение фоновое.
     Состояния соответствуют docs/requirements.md: created → running → done | failed.
     Управление состоянием, отмена и перезапуск через API не предоставляются.
     Реализация HTTP и доменного ядра не входит в этот документ.
@@ -26,6 +27,8 @@ tags:
     description: Проверки liveness/readiness сервиса
   - name: Jobs
     description: Загрузка PDF и получение состояния обработки
+  - name: Analysis
+    description: Анализ завершённых заданий mock-агентом и фиксация решения оператора
 paths:
   /health/live:
     get:
@@ -372,6 +375,265 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /jobs/{id}/analysis:
+    post:
+      tags: [Analysis]
+      operationId: requestJobAnalysis
+      summary: Запросить предложение агента для завершённого Job
+      description: |
+        Выполняет анализ завершённого Job (status = done или failed) через инструмент
+        job_advisor. Агенту передаётся только allowlist полей (JobAnalysisToolInput)
+        без текста PDF, путей файлов, ключей идемпотентности и секретов.
+        Для одной попытки (job_id, attempt_number) хранится ровно одно валидное
+        предложение со статусом ожидания решения. Повторный запрос для уже
+        проанализированной попытки возвращает сохранённое предложение с HTTP 200.
+        Не изменяет состояние Job и не вызывает внешний OCR.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID задания, полученный при POST /jobs.
+          schema:
+            $ref: '#/components/schemas/JobId'
+      responses:
+        '201':
+          description: Новое предложение агента проверено и сохранено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAnalysisResponse'
+              example:
+                suggestionId: 7b4e1194-2e21-4e61-a6e0-9f4e2a93b6f1
+                jobId: 8c7d8397-47fa-4f09-9c86-32b46f9d8072
+                attemptNumber: 1
+                status: awaiting_decision
+                createdAtUtc: '2026-12-27T12:00:00Z'
+                suggestion:
+                  action: check_ocr_provider
+                  reason: Внешний OCR не ответил в пределах лимита. Перед повторной отправкой документа сверьте статус и журнал OCR-провайдера.
+                  evidence:
+                    - field: status
+                      value: failed
+                    - field: error_code
+                      value: ocr_timeout
+                  confidence: 0.85
+                decision: null
+        '200':
+          description: Для этой попытки уже существует сохранённое предложение.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAnalysisResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Задание с указанным id не найдено; code = job_not_found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Задание с указанным id не найдено.
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                code: job_not_found
+                errors: {}
+        '409':
+          description: Задание ещё не завершено (created или running); code = job_not_completed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: Анализ доступен только для завершённого задания (done или failed).
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                code: job_not_completed
+                errors: {}
+        '502':
+          description: Ответ агента не прошёл проверку контракта, фактов или границ; code = agent_invalid_response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Bad Gateway
+                status: 502
+                detail: Ответ агента не прошёл проверку контракта и не был сохранён.
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                code: agent_invalid_response
+                errors: {}
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          description: Превышено время ожидания ответа агента; code = agent_timeout.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Gateway Timeout
+                status: 504
+                detail: Агент анализа не ответил вовремя.
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                code: agent_timeout
+                errors: {}
+    get:
+      tags: [Analysis]
+      operationId: getJobAnalysis
+      summary: Получить сохранённое предложение агента и решение оператора по Job
+      description: |
+        Возвращает сохранённое предложение и решение оператора (если принято) для
+        последней завершённой попытки задания. Не запускает анализ.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID задания.
+          schema:
+            $ref: '#/components/schemas/JobId'
+      responses:
+        '200':
+          description: Сохранённое предложение агента и (при наличии) решение оператора.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAnalysisResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Задание не найдено (job_not_found) или предложение ещё не создано (suggestion_not_found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              examples:
+                jobNotFound:
+                  value:
+                    type: about:blank
+                    title: Not Found
+                    status: 404
+                    detail: Задание с указанным id не найдено.
+                    instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                    code: job_not_found
+                    errors: {}
+                suggestionNotFound:
+                  value:
+                    type: about:blank
+                    title: Not Found
+                    status: 404
+                    detail: Для указанного задания предложение агента не найдено.
+                    instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/analysis
+                    code: suggestion_not_found
+                    errors: {}
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /jobs/{id}/suggestions/{suggestionId}/decision:
+    post:
+      tags: [Analysis]
+      operationId: submitOperatorDecision
+      summary: Зафиксировать решение оператора по предложению агента
+      description: |
+        Сохраняет окончательное решение оператора (accept или reject) с обязательным
+        непустым комментарием и серверным временем decidedAtUtc.
+        Повтор с теми же choice и comment идемпотентно возвращает сохранённые данные (200).
+        Попытка изменить choice или comment после сохранения возвращает 409 decision_conflict.
+        Не выполняет предложенное действие, не перезапускает Job и не меняет его исход.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID задания.
+          schema:
+            $ref: '#/components/schemas/JobId'
+        - name: suggestionId
+          in: path
+          required: true
+          description: UUID предложения агента.
+          schema:
+            $ref: '#/components/schemas/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperatorDecisionRequest'
+            example:
+              choice: accept
+              comment: Сверю статус и журнал OCR-провайдера перед повторной отправкой.
+      responses:
+        '200':
+          description: Решение оператора сохранено (или возвращено сохранённое при идемпотентном повторе).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAnalysisResponse'
+              example:
+                suggestionId: 7b4e1194-2e21-4e61-a6e0-9f4e2a93b6f1
+                jobId: 8c7d8397-47fa-4f09-9c86-32b46f9d8072
+                attemptNumber: 1
+                status: decided
+                createdAtUtc: '2026-12-27T12:00:00Z'
+                suggestion:
+                  action: check_ocr_provider
+                  reason: Внешний OCR не ответил в пределах лимита. Перед повторной отправкой документа сверьте статус и журнал OCR-провайдера.
+                  evidence:
+                    - field: status
+                      value: failed
+                    - field: error_code
+                      value: ocr_timeout
+                  confidence: 0.85
+                decision:
+                  suggestionId: 7b4e1194-2e21-4e61-a6e0-9f4e2a93b6f1
+                  jobId: 8c7d8397-47fa-4f09-9c86-32b46f9d8072
+                  choice: accept
+                  comment: Сверю статус и журнал OCR-провайдера перед повторной отправкой.
+                  decidedAtUtc: '2026-12-27T12:01:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Задание не найдено (job_not_found) или предложение не найдено для данного задания (suggestion_not_found).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: По предложению уже зафиксировано другое решение или комментарий; code = decision_conflict.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: По этому предложению уже сохранено другое решение оператора.
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/suggestions/7b4e1194-2e21-4e61-a6e0-9f4e2a93b6f1/decision
+                code: decision_conflict
+                errors: {}
+        '422':
+          description: Недопустимый choice или пустой/слишком длинный comment; code = invalid_parameters.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: about:blank
+                title: Unprocessable Content
+                status: 422
+                detail: Неверные параметры решения оператора.
+                instance: /jobs/8c7d8397-47fa-4f09-9c86-32b46f9d8072/suggestions/7b4e1194-2e21-4e61-a6e0-9f4e2a93b6f1/decision
+                code: invalid_parameters
+                errors:
+                  comment: [Комментарий оператора обязателен и должен содержать от 1 до 1000 символов.]
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   parameters:
     IdempotencyKey:
@@ -673,6 +935,11 @@ components:
             - payload_too_large
             - idempotency_conflict
             - job_not_found
+            - job_not_completed
+            - suggestion_not_found
+            - decision_conflict
+            - agent_timeout
+            - agent_invalid_response
             - internal_error
             - service_unavailable
             - ocr_timeout
@@ -711,3 +978,98 @@ components:
             status:
               type: integer
               enum: [422, 500, 502, 503, 504]
+    SuggestionEvidenceItem:
+      type: object
+      additionalProperties: false
+      required: [field, value]
+      properties:
+        field:
+          type: string
+          minLength: 1
+          description: Имя разрешённого поля входного контекста JobAnalysisToolInput.
+        value:
+          type: string
+          minLength: 1
+          description: Строковое значение факта, строго совпадающее со входом.
+    AgentSuggestion:
+      type: object
+      additionalProperties: false
+      required: [action, reason, evidence, confidence]
+      properties:
+        action:
+          type: string
+          enum:
+            - accept_result
+            - manual_quality_check
+            - check_ocr_provider
+            - request_better_pdf
+            - escalate_pipeline_error
+        reason:
+          type: string
+          minLength: 1
+          description: Непустое обоснование предложенного шага.
+        evidence:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SuggestionEvidenceItem'
+        confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+    OperatorDecision:
+      type: object
+      additionalProperties: false
+      required: [suggestionId, jobId, choice, comment, decidedAtUtc]
+      properties:
+        suggestionId:
+          $ref: '#/components/schemas/JobId'
+        jobId:
+          $ref: '#/components/schemas/JobId'
+        choice:
+          type: string
+          enum: [accept, reject]
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        decidedAtUtc:
+          type: string
+          format: date-time
+    OperatorDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [choice, comment]
+      properties:
+        choice:
+          type: string
+          enum: [accept, reject]
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    JobAnalysisResponse:
+      type: object
+      additionalProperties: false
+      required: [suggestionId, jobId, attemptNumber, status, createdAtUtc, suggestion, decision]
+      properties:
+        suggestionId:
+          $ref: '#/components/schemas/JobId'
+        jobId:
+          $ref: '#/components/schemas/JobId'
+        attemptNumber:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [awaiting_decision, decided]
+        createdAtUtc:
+          type: string
+          format: date-time
+        suggestion:
+          $ref: '#/components/schemas/AgentSuggestion'
+        decision:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OperatorDecision'

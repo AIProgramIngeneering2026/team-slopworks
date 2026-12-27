@@ -145,6 +145,85 @@ namespace TeamSlopworks.Infrastructure.Persistence.Migrations
                     b.ToTable("JobStatusHistory", (string)null);
                 });
 
+            modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.JobSuggestionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AnalysisCorrelationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AttemptNumber")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Confidence")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("CreatedAtUtc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId", "AttemptNumber")
+                        .IsUnique();
+
+                    b.ToTable("JobSuggestions", (string)null);
+                });
+
+            modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.OperatorDecisionEntity", b =>
+                {
+                    b.Property<Guid>("SuggestionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Choice")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Comment")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DecidedAtUtc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DecisionCorrelationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SuggestionId");
+
+                    b.HasIndex("JobId");
+
+                    b.ToTable("OperatorDecisions", (string)null);
+                });
+
             modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.IdempotencyRecordEntity", b =>
                 {
                     b.HasOne("TeamSlopworks.Infrastructure.Persistence.Entities.JobEntity", "Job")
@@ -167,9 +246,36 @@ namespace TeamSlopworks.Infrastructure.Persistence.Migrations
                     b.Navigation("Job");
                 });
 
+            modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.JobSuggestionEntity", b =>
+                {
+                    b.HasOne("TeamSlopworks.Infrastructure.Persistence.Entities.JobEntity", "Job")
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Job");
+                });
+
+            modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.OperatorDecisionEntity", b =>
+                {
+                    b.HasOne("TeamSlopworks.Infrastructure.Persistence.Entities.JobSuggestionEntity", "Suggestion")
+                        .WithOne("Decision")
+                        .HasForeignKey("TeamSlopworks.Infrastructure.Persistence.Entities.OperatorDecisionEntity", "SuggestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Suggestion");
+                });
+
             modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.JobEntity", b =>
                 {
                     b.Navigation("StatusHistory");
+                });
+
+            modelBuilder.Entity("TeamSlopworks.Infrastructure.Persistence.Entities.JobSuggestionEntity", b =>
+                {
+                    b.Navigation("Decision");
                 });
 #pragma warning restore 612, 618
         }

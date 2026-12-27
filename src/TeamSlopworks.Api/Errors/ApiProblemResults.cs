@@ -17,6 +17,26 @@ public static class ApiProblemResults
     public static IResult NotFound(string instance, string detail) =>
         FromProblem(Create(404, instance, "job_not_found", detail));
 
+    public static IResult SuggestionNotFound(string instance) =>
+        FromProblem(Create(404, instance, "suggestion_not_found",
+            "Для указанного задания предложение агента не найдено."));
+
+    public static IResult JobNotCompleted(string instance) =>
+        FromProblem(Create(409, instance, "job_not_completed",
+            "Анализ доступен только для завершённого задания (done или failed)."));
+
+    public static IResult DecisionConflict(string instance) =>
+        FromProblem(Create(409, instance, "decision_conflict",
+            "По этому предложению уже сохранено другое решение оператора."));
+
+    public static IResult AgentInvalidResponse(string instance) =>
+        FromProblem(Create(502, instance, "agent_invalid_response",
+            "Ответ агента не прошёл проверку контракта и не был сохранён."));
+
+    public static IResult AgentTimeout(string instance) =>
+        FromProblem(Create(504, instance, "agent_timeout",
+            "Агент анализа не ответил вовремя."));
+
     public static IResult IdempotencyConflict(string instance) =>
         FromProblem(Create(409, instance, "idempotency_conflict",
             "Ключ уже использован с другим файлом или параметрами.",

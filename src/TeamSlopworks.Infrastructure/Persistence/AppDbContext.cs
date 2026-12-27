@@ -24,6 +24,8 @@ public class AppDbContext : DbContext
     public DbSet<JobEntity> Jobs => Set<JobEntity>();
     public DbSet<IdempotencyRecordEntity> IdempotencyRecords => Set<IdempotencyRecordEntity>();
     public DbSet<JobStatusHistoryEntity> JobStatusHistory => Set<JobStatusHistoryEntity>();
+    public DbSet<JobSuggestionEntity> JobSuggestions => Set<JobSuggestionEntity>();
+    public DbSet<OperatorDecisionEntity> OperatorDecisions => Set<OperatorDecisionEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -82,6 +84,46 @@ public class AppDbContext : DbContext
             entity.HasOne(e => e.Job)
                 .WithMany(j => j.StatusHistory)
                 .HasForeignKey(e => e.JobId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<JobSuggestionEntity>(entity =>
+        {
+            entity.ToTable("JobSuggestions");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.AttemptNumber).IsRequired();
+            entity.Property(e => e.Action).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.Reason).IsRequired().HasMaxLength(1024);
+            entity.Property(e => e.EvidenceJson).IsRequired().HasMaxLength(4096);
+            entity.Property(e => e.Confidence).IsRequired();
+            entity.Property(e => e.CreatedAtUtc).HasConversion(UtcDateTimeOffsetConverter);
+            entity.Property(e => e.AnalysisCorrelationId).HasMaxLength(128);
+
+            entity.HasIndex(e => new { e.JobId, e.AttemptNumber }).IsUnique();
+
+            entity.HasOne(e => e.Job)
+                .WithMany()
+                .HasForeignKey(e => e.JobId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OperatorDecisionEntity>(entity =>
+        {
+            entity.ToTable("OperatorDecisions");
+            entity.HasKey(e => e.SuggestionId);
+
+            entity.Property(e => e.JobId).IsRequired();
+            entity.Property(e => e.Choice).IsRequired().HasMaxLength(16);
+            entity.Property(e => e.Comment).IsRequired().HasMaxLength(1000);
+            entity.Property(e => e.DecidedAtUtc).HasConversion(UtcDateTimeOffsetConverter);
+            entity.Property(e => e.DecisionCorrelationId).HasMaxLength(128);
+
+            entity.HasIndex(e => e.JobId);
+
+            entity.HasOne(e => e.Suggestion)
+                .WithOne(s => s.Decision)
+                .HasForeignKey<OperatorDecisionEntity>(e => e.SuggestionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

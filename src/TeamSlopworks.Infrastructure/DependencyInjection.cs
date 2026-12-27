@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using TeamSlopworks.Application.Analysis;
 using TeamSlopworks.Application.Diagnostics;
 using TeamSlopworks.Application.Processing;
 using TeamSlopworks.Application.Storage;
@@ -46,6 +47,7 @@ public static class DependencyInjection
         }
 
         services.AddScoped<IJobRepository, SqliteJobRepository>();
+        services.TryAddScoped<IJobSuggestionRepository, JobSuggestionRepository>();
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.TryAddSingleton<ICorrelationContext, CorrelationContext>();
         services.TryAddSingleton<IJobEventLogger, JobEventLogger>();
@@ -94,11 +96,16 @@ public static class DependencyInjection
         });
         services.TryAddSingleton<OcrTool>();
         services.TryAddSingleton<StatisticsTool>();
+        services.TryAddSingleton<IJobAdvisorResponder, DefaultMockJobAdvisorResponder>();
+        services.TryAddSingleton<MockJobAdvisorTool>();
+        services.TryAddSingleton<ISuggestionResponseValidator, SuggestionResponseValidator>();
+        services.TryAddScoped<IJobAnalysisService, JobAnalysisService>();
         services.TryAddSingleton<IToolRegistry>(serviceProvider =>
         {
             var registry = new ToolRegistry();
             registry.Register(serviceProvider.GetRequiredService<OcrTool>());
             registry.Register(serviceProvider.GetRequiredService<StatisticsTool>());
+            registry.Register(serviceProvider.GetRequiredService<MockJobAdvisorTool>());
             return registry;
         });
         services.TryAddSingleton<Dispatcher>();

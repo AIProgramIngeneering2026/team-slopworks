@@ -90,4 +90,46 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
             errorCode is null ? null : LogRedactor.Sanitize(errorCode),
             httpStatus);
     }
+
+    public void LogJobAnalysis(
+        Guid jobId,
+        Guid? suggestionId,
+        string correlationId,
+        string outcome,
+        string? errorCode = null,
+        string? reason = null)
+    {
+        var level = errorCode is null ? LogLevel.Information : LogLevel.Warning;
+        logger.Log(
+            level,
+            "Job analysis: {operation} {job_id} {suggestion_id} {correlation_id} {outcome} {error_code} {reason}",
+            "job.analysis",
+            jobId,
+            suggestionId,
+            LogRedactor.Sanitize(correlationId),
+            LogRedactor.Sanitize(outcome),
+            errorCode is null ? null : LogRedactor.Sanitize(errorCode),
+            reason is null ? null : LogRedactor.Sanitize(reason));
+    }
+
+    public void LogOperatorDecision(
+        Guid jobId,
+        Guid suggestionId,
+        string correlationId,
+        string choice,
+        string outcome,
+        string? errorCode = null)
+    {
+        var level = errorCode is null ? LogLevel.Information : LogLevel.Warning;
+        logger.Log(
+            level,
+            "Operator decision: {operation} {job_id} {suggestion_id} {correlation_id} {choice} {outcome} {error_code}",
+            "job.decision",
+            jobId,
+            suggestionId,
+            LogRedactor.Sanitize(correlationId),
+            LogRedactor.Sanitize(choice),
+            LogRedactor.Sanitize(outcome),
+            errorCode is null ? null : LogRedactor.Sanitize(errorCode));
+    }
 }
