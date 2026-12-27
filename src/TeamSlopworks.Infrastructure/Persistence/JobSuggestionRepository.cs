@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TeamSlopworks.Application.Analysis;
 using TeamSlopworks.Domain;
 using TeamSlopworks.Infrastructure.Persistence.Entities;
@@ -72,7 +74,7 @@ public sealed class JobSuggestionRepository(AppDbContext dbContext) : IJobSugges
 
             return (ToRecord(entity), true);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
             await transaction.RollbackAsync(CancellationToken.None);
             _dbContext.ChangeTracker.Clear();
@@ -152,7 +154,7 @@ public sealed class JobSuggestionRepository(AppDbContext dbContext) : IJobSugges
             suggestion.Decision = decisionEntity;
             return new RecordDecisionStorageResult(RecordDecisionStorageStatus.Saved, ToRecord(suggestion));
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
             await transaction.RollbackAsync(CancellationToken.None);
             _dbContext.ChangeTracker.Clear();
@@ -178,6 +180,10 @@ public sealed class JobSuggestionRepository(AppDbContext dbContext) : IJobSugges
             throw;
         }
     }
+
+    private static bool IsUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }
+        or SqliteException { SqliteExtendedErrorCode: 1555 or 2067 }; // PRIMARYKEY or UNIQUE
 
     private static RecordDecisionStorageResult ResolveExistingDecision(
         JobSuggestionEntity suggestion,

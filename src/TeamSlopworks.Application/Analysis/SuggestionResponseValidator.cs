@@ -5,6 +5,8 @@ namespace TeamSlopworks.Application.Analysis;
 
 public sealed class SuggestionResponseValidator : ISuggestionResponseValidator
 {
+    private static readonly JsonSerializerOptions EvidenceJsonOptions = new(JsonSerializerDefaults.Web);
+
     private static readonly HashSet<string> AllowedRootProperties = new(StringComparer.Ordinal)
     {
         "action",
@@ -23,6 +25,19 @@ public sealed class SuggestionResponseValidator : ISuggestionResponseValidator
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        try
+        {
+            return ValidateJson(rawJson, input);
+        }
+        catch (InvalidOperationException)
+        {
+            // JsonDocument decodes escaped strings lazily and rejects unpaired surrogates on access.
+            return Invalid("invalid_json");
+        }
+    }
+
+    private static SuggestionValidationResult ValidateJson(string rawJson, JobAnalysisToolInput input)
+    {
         if (string.IsNullOrWhiteSpace(rawJson))
         {
             return Invalid("empty_response");
@@ -78,10 +93,20 @@ public sealed class SuggestionResponseValidator : ISuggestionResponseValidator
                 return Invalid("missing_or_invalid_reason");
             }
 
-            var reason = reasonElement.GetString()?.Trim();
-            if (string.IsNullOrEmpty(reason))
+            var reason = reasonElement.GetString();
+            if (string.IsNullOrWhiteSpace(reason))
             {
                 return Invalid("empty_reason");
+            }
+
+            if (reason.Length > 1000)
+            {
+                return Invalid("reason_too_long");
+            }
+
+            if (reason.Contains('\0'))
+            {
+                return Invalid("invalid_reason");
             }
 
             if (!root.TryGetProperty("confidence", out var confidenceElement) ||
@@ -153,7 +178,13 @@ public sealed class SuggestionResponseValidator : ISuggestionResponseValidator
                 return Invalid("empty_evidence");
             }
 
-            var suggestion = new AgentSuggestion(action!, reason, evidenceList, confidence);
+            // The PostgreSQL column for serialized evidence has a 4096-character limit.
+            if (JsonSerializer.Serialize(evidenceList, EvidenceJsonOptions).Length > 4096)
+            {
+                return Invalid("evidence_too_long");
+            }
+
+            var suggestion = new AgentSuggestion(action!, reason.Trim(), evidenceList, confidence);
             return new SuggestionValidationResult(true, suggestion, null);
         }
     }
