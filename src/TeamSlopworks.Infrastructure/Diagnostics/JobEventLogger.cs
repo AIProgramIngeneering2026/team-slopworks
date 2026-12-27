@@ -99,7 +99,8 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
         string? errorCode = null,
         string? reason = null)
     {
-        var level = errorCode is null ? LogLevel.Information : LogLevel.Warning;
+        var safeOutcome = LogRedactor.Sanitize(outcome);
+        var level = safeOutcome is "created" or "existing" ? LogLevel.Information : LogLevel.Warning;
         logger.Log(
             level,
             "Job analysis: {operation} {job_id} {suggestion_id} {correlation_id} {outcome} {error_code} {reason}",
@@ -107,7 +108,7 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
             jobId,
             suggestionId,
             LogRedactor.Sanitize(correlationId),
-            LogRedactor.Sanitize(outcome),
+            safeOutcome,
             errorCode is null ? null : LogRedactor.Sanitize(errorCode),
             reason is null ? null : LogRedactor.Sanitize(reason));
     }
@@ -120,7 +121,14 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
         string outcome,
         string? errorCode = null)
     {
-        var level = errorCode is null ? LogLevel.Information : LogLevel.Warning;
+        var safeOutcome = LogRedactor.Sanitize(outcome);
+        // JobAnalysisService reports "saved" for a persisted decision; the P8 log contract uses "decided".
+        if (string.Equals(safeOutcome, "saved", StringComparison.Ordinal))
+        {
+            safeOutcome = "decided";
+        }
+
+        var level = safeOutcome is "decided" or "idempotent_replay" ? LogLevel.Information : LogLevel.Warning;
         logger.Log(
             level,
             "Operator decision: {operation} {job_id} {suggestion_id} {correlation_id} {choice} {outcome} {error_code}",
@@ -129,7 +137,7 @@ public sealed class JobEventLogger(ILogger<JobEventLogger> logger) : IJobEventLo
             suggestionId,
             LogRedactor.Sanitize(correlationId),
             LogRedactor.Sanitize(choice),
-            LogRedactor.Sanitize(outcome),
+            safeOutcome,
             errorCode is null ? null : LogRedactor.Sanitize(errorCode));
     }
 }
