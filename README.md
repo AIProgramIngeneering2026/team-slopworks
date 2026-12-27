@@ -151,6 +151,7 @@ dotnet run --project src/TeamSlopworks.Api
 
 ```bash
 curl -i -X POST http://localhost:8080/jobs \
+  -H 'Idempotency-Key: p8-demo-001' \
   -F "file=@sample.pdf;type=application/pdf" \
   -F 'parameters={"language":"ru"}'
 # 202 Accepted, заголовок Location: /jobs/<job-id>
